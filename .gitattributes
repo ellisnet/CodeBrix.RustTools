@@ -1,0 +1,19 @@
+# Line endings: LF, everywhere, on every platform.
+#
+# The committed files are already LF. These rules only stop a checkout from
+# changing them (core.autocrlf=true on Windows would expand LF to CRLF), which
+# keeps the test fixtures, the Rust samples and the generated Dockerfile text
+# byte-identical on every machine.
+* text=auto eol=lf
+
+# Never touched. A binary file with newline translation applied to it is
+# silently corrupt, so these are declared rather than left to git's heuristic.
+*.png    binary
+*.nupkg  binary
+*.dylib  binary
+*.so     binary
+*.dll    binary
+*.pdb    binary
+*.xz     binary
+*.gz     binary
+*.zip    binary

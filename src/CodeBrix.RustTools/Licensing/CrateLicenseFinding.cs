@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
 namespace CodeBrix.RustTools.Licensing;
 
 /// <summary>
@@ -17,6 +21,11 @@ public sealed class CrateLicenseFinding
     /// <summary>The parsed expression, or <c>null</c> when there is none or it could not be
     /// parsed.</summary>
     public SpdxLicenseExpression ParsedExpression { get; init; }
+
+    /// <summary>The part of <see cref="ParsedExpression"/> relied on under the policy
+    /// (<see cref="SpdxLicenseExpression.Elect"/>): one choice of every <c>OR</c>. <c>null</c>
+    /// unless the expression was approved.</summary>
+    public SpdxLicenseExpression ElectedExpression { get; init; }
 
     /// <summary>The full path of the declared <c>license-file</c>, or <c>null</c>.</summary>
     public string LicenseFile { get; init; }
@@ -39,6 +48,26 @@ public sealed class CrateLicenseFinding
 
     /// <summary>cargo's package id.</summary>
     public string PackageId { get; init; }
+
+    /// <summary>The crate's folder (where its Cargo.toml is), or <c>null</c>.</summary>
+    public string CrateDirectory { get; init; }
+
+    /// <summary>True when the crate's folder was scanned for license files (the policy's
+    /// <see cref="LicensePolicy.BundledLicenseHandling"/> asked for it and the folder exists on
+    /// this machine).</summary>
+    public bool BundledLicensesScanned { get; init; }
+
+    /// <summary>The license files found in the crate's folder, each judged against the declared
+    /// expression and the policy; empty when the folder was not scanned.</summary>
+    public IReadOnlyList<BundledLicenseFinding> BundledLicenses { get; init; } = Array.Empty<BundledLicenseFinding>();
+
+    /// <summary>The <see cref="BundledLicenses"/> that carry an undeclared license the policy
+    /// does not allow.</summary>
+    public IReadOnlyList<BundledLicenseFinding> DisallowedBundledLicenses => BundledLicenses.Where(b => b.IsDisallowed).ToList();
+
+    /// <summary>Why the crate's bundled license files were accepted without judging them (the
+    /// reason from <see cref="LicensePolicy.BundledLicenseOverrides"/>), or <c>null</c>.</summary>
+    public string BundledLicenseOverrideReason { get; init; }
 
     /// <summary>True when this finding makes the audit fail (rejected, or unresolved under
     /// <see cref="UnresolvedLicenseHandling.Reject"/>).</summary>

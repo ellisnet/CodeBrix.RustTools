@@ -39,7 +39,8 @@ public class ProcessRunnerTests
         //Assert
         result.ExitCode.Should().Be(0);
         result.Succeeded.Should().BeTrue();
-        result.StandardOutput.Should().StartWith("10.");
+        result.StandardOutput.Trim().Split('.').Length.Should().BeGreaterThanOrEqualTo(3);
+        char.IsAsciiDigit(result.StandardOutput[0]).Should().BeTrue();
         result.CommandLine.Should().Be("dotnet --version");
     }
 

@@ -13,6 +13,7 @@ using CodeBrix.RustTools.Projects;
 using CodeBrix.RustTools.Registry;
 using CodeBrix.RustTools.Running;
 using CodeBrix.RustTools.Toolchain;
+using CodeBrix.RustTools.Vendoring;
 
 namespace CodeBrix.RustTools;
 
@@ -243,6 +244,42 @@ public sealed class RustWorkbench
     /// <exception cref="CargoCommandException"><c>cargo metadata</c> failed.</exception>
     public Task<LicenseAuditReport> AuditLicensesAsync(CargoProject project, LicensePolicy policy, CargoMetadataOptions metadataOptions, CancellationToken cancellationToken = default)
         => LicenseAuditor.AuditAsync(project, policy, metadataOptions, cancellationToken);
+
+    /// <summary>
+    /// Runs <c>cargo metadata</c> with the given options and audits only the packages in
+    /// <paramref name="scope"/>: everything listed, what the build compiles, or what is linked
+    /// into the build's output (without build-script-only crates and procedural macros). Set
+    /// <see cref="CargoMetadataOptions.FilterPlatform"/> to the build's target triple for the
+    /// two closures. See
+    /// <see cref="AuditLicensesAsync(CargoProject, LicensePolicy, CancellationToken)"/>.
+    /// </summary>
+    /// <param name="project">The project (from <see cref="OpenProject"/>).</param>
+    /// <param name="policy">The allowed licenses and how to treat unresolved ones.</param>
+    /// <param name="metadataOptions">Options for <c>cargo metadata</c>, or <c>null</c>.</param>
+    /// <param name="scope">Which packages to audit.</param>
+    /// <param name="cancellationToken">Cancels the cargo run (the process tree is killed).</param>
+    /// <exception cref="ArgumentException"><paramref name="metadataOptions"/> sets
+    /// <see cref="CargoMetadataOptions.NoDependencies"/>.</exception>
+    /// <exception cref="ToolchainNotFoundException">cargo is not installed.</exception>
+    /// <exception cref="CargoCommandException"><c>cargo metadata</c> failed.</exception>
+    public Task<LicenseAuditReport> AuditLicensesAsync(CargoProject project, LicensePolicy policy, CargoMetadataOptions metadataOptions, LicenseAuditScope scope, CancellationToken cancellationToken = default)
+        => LicenseAuditor.AuditAsync(project, policy, metadataOptions, scope, cancellationToken);
+
+    /// <summary>
+    /// Runs <c>cargo vendor</c>: copies the source of every crate in the project's Cargo.lock
+    /// into a folder (default <c>vendor</c> beside Cargo.toml), downloading what the local
+    /// cache does not hold. The result carries the source-replacement configuration cargo
+    /// printed; write it to <c>.cargo/config.toml</c> to make builds use the folder. Check the
+    /// folder later with <see cref="VendorVerifier"/>. A failed run is a result with
+    /// <see cref="CargoVendorResult.Success"/> false, not an exception.
+    /// </summary>
+    /// <param name="project">The project (from <see cref="OpenProject"/>).</param>
+    /// <param name="options">The options; <c>null</c> uses the defaults.</param>
+    /// <param name="cancellationToken">Kills the cargo process tree when cancelled.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="project"/> is null.</exception>
+    /// <exception cref="ToolchainNotFoundException">cargo is not installed.</exception>
+    public Task<CargoVendorResult> VendorAsync(CargoProject project, CargoVendorOptions options = null, CancellationToken cancellationToken = default)
+        => CargoVendor.RunAsync(project, options, cancellationToken);
 
     /// <summary>
     /// Runs a cargo subcommand on a project. For every compiling command (build, check, test,

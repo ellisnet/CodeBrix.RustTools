@@ -17,6 +17,10 @@ public sealed class LicenseAuditReport
     /// <summary>The policy the audit used.</summary>
     public LicensePolicy Policy { get; init; }
 
+    /// <summary>Which packages of the metadata the audit covered; the findings are for those
+    /// packages only.</summary>
+    public LicenseAuditScope Scope { get; init; } = LicenseAuditScope.AllPackages;
+
     /// <summary>The workspace root that was audited (from cargo metadata), or <c>null</c>.</summary>
     public string WorkspaceRoot { get; init; }
 
@@ -45,12 +49,34 @@ public sealed class LicenseAuditReport
     /// <summary>The unresolved findings.</summary>
     public IReadOnlyList<CrateLicenseFinding> Unresolved => Findings.Where(f => f.Status == CrateLicenseStatus.Unresolved).ToList();
 
+    /// <summary>The findings whose crate ships an undeclared license the policy does not
+    /// allow, whether or not that made them blocking (a crate with a bundled-license override
+    /// is not listed).</summary>
+    public IReadOnlyList<CrateLicenseFinding> WithDisallowedBundledLicenses
+        => Findings.Where(f => f.BundledLicenseOverrideReason == null && f.BundledLicenses.Any(b => b.IsDisallowed)).ToList();
+
     /// <summary>One line per unresolved crate when the policy's handling is
-    /// <see cref="UnresolvedLicenseHandling.Warn"/>; empty otherwise.</summary>
+    /// <see cref="UnresolvedLicenseHandling.Warn"/>, then one line per crate that ships an
+    /// undeclared license the policy does not allow when the policy's bundled-license handling
+    /// is <see cref="BundledLicenseHandling.Report"/>; empty otherwise.</summary>
     public IReadOnlyList<string> Warnings
-        => Policy?.UnresolvedLicenseHandling == UnresolvedLicenseHandling.Warn
-            ? Unresolved.Select(f => $"{f.CrateName} v{f.Version}: {f.Reason}").ToList()
-            : Array.Empty<string>();
+    {
+        get
+        {
+            var warnings = new List<string>();
+            if (Policy?.UnresolvedLicenseHandling == UnresolvedLicenseHandling.Warn)
+            {
+                warnings.AddRange(Unresolved.Select(f => $"{f.CrateName} v{f.Version}: {f.Reason}"));
+            }
+
+            if (Policy?.BundledLicenseHandling == BundledLicenseHandling.Report)
+            {
+                warnings.AddRange(WithDisallowedBundledLicenses.Where(f => !f.IsBlocking).Select(f => $"{f.CrateName} v{f.Version}: {f.Reason}"));
+            }
+
+            return warnings;
+        }
+    }
 
     /// <summary>
     /// Returns the finding for a crate (the first version when several are present), or

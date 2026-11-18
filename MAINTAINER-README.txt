@@ -94,7 +94,12 @@ REPOSITORY LAYOUT
                                      CargoMetadata, CargoProjectLocator
       Licensing/                     OpenSourceLicense (SPDX list),
                                      SpdxLicenseExpression, LicensePolicy,
-                                     LicenseAuditor, LicenseAuditReport
+                                     LicenseAuditor, LicenseAuditReport,
+                                     BundledLicenseScanner (license files
+                                     inside crate folders)
+      Vendoring/                     CargoVendor (cargo vendor), VendorFolder,
+                                     VendorVerifier
+      Notices/                       ThirdPartyNoticesGenerator
       Dependencies/                  DependencyInspector, DependencyReport
       Building/                      CargoRunner, CargoBuildOptions,
                                      CargoCommandResult / CargoTestResult,
@@ -283,11 +288,13 @@ REPOSITORY LAYOUT
                                      solution.
 
     global.json                      selects the Microsoft.Testing.Platform
-                                     test runner. Does NOT pin an SDK version.
+                                     test runner and pins the .NET 10 SDK
+                                     (rolling forward within 10.0.x only).
                                      See TESTING below.
 
 Source folders map to namespaces: CodeBrix.RustTools.Toolchain, .Registry,
-.Projects, .Licensing, .Dependencies, .Building, .Running, .Archives and
+.Projects, .Licensing, .Vendoring, .Notices, .Dependencies, .Building,
+.Running, .Archives and
 .Internal (internal types only); and CodeBrix.RustTools.Docker.Engine,
 .Images, .Containers, .Artifacts, .Builds and .Internal. The one exception
 is CodeBrix.RustTools.CrateBuilder: every PUBLIC type is in the root
@@ -314,13 +321,25 @@ TESTING
 =======
     dotnet test --solution CodeBrix.RustTools.slnx
 
-THE TEST RUNNER IS Microsoft.Testing.Platform (MTP), selected by global.json at
-the repo root:
+THE TEST RUNNER IS Microsoft.Testing.Platform (MTP), selected by the "test"
+block of global.json at the repo root:
 
-    { "test": { "runner": "Microsoft.Testing.Platform" } }
+    "test": { "runner": "Microsoft.Testing.Platform" }
 
-Keep that file - without it `dotnet test` falls back to the VSTest bridge,
-which fails on the .NET 10 SDK. MTP output ends in a "Test run summary:"
+Keep that block - without it `dotnet test` falls back to the VSTest bridge,
+which fails on the .NET 10 SDK.
+
+The same file's "sdk" block pins the SDK: a 10.0.x SDK builds and tests this
+repository even when a newer major SDK is installed beside it ("rollForward":
+"latestFeature" accepts a later 10.0 feature band, never 11.x, and
+"allowPrerelease" is false). Nothing here targets Android, which is what
+would need the newer SDK. The pin applies to dotnet commands run inside the
+repository folder only; a dotnet command run in a folder outside it (for
+example under the system temporary folder) uses whatever SDK `dotnet`
+selects there. A machine with no 10.0.x SDK fails every dotnet command here
+with an SDK-not-found message; install one rather than loosening the pin.
+
+MTP output ends in a "Test run summary:"
 block. If `dotnet test --solution` ever reports zero tests, run the test
 assemblies directly instead:
 
@@ -683,6 +702,48 @@ The CrateBuilder suite (tests/CodeBrix.RustTools.CrateBuilder.Tests):
     scratch root tests/.../bin/<configuration>/net10.0/cratebuilder-scratch/
     (the extractor is built once); each test's duration goes to e2e-log.txt
     in the test output folder.
+
+
+LICENSE AUDIT INTERNALS
+=======================
+Three things in the license audit are easy to break and are worth knowing
+before changing them.
+
+Bundled-license recognition (Licensing/BundledLicenseScanner.IdentifyText)
+works by characteristic wording on a normalised text (lower case, runs of
+white space and of the markup characters * # > | collapsed to one space,
+punctuation kept). When adding or changing a rule:
+  - Match the license's own TITLE or grant sentence, not its name. License
+    texts name each other: the MPL-2.0 text lists the GNU licenses as
+    "Secondary Licenses", and every GNU text ends with a sample grant
+    notice. A rule that matches a bare name misfires on those.
+  - Punctuation is the discriminator in several rules (a GNU title has no
+    comma before "version", a mention inside another text does). Do not
+    strip punctuation in Normalize.
+  - Similar opening sentences belong to different licenses (MIT and
+    Unicode-3.0 both start "Permission is hereby granted, free of
+    charge"); match far enough into the sentence to tell them apart.
+  - A text the rules do not recognise must stay unrecognised. Never guess
+    from the file name.
+  - Try a change against a real corpus as well as the unit tests: scan the
+    crate folders of a large dependency tree (cargo's registry cache or a
+    vendor folder) and read the undeclared and unrecognised results.
+
+Election (SpdxLicenseExpression.Elect and the OR branch of its evaluation)
+must agree: both go through the same choice of operand, so the license an
+audit's reason names is the one ElectedExpression holds and the one the
+notices print.
+
+Scoped audits take their package set from two different places on purpose.
+The synchronous LicenseAuditor.Audit overload reads the resolve graph of
+`cargo metadata` (no process, but it over-reports: cargo metadata unifies
+features across build-time and run-time uses). The asynchronous overload
+runs `cargo tree`, which applies cargo's real feature resolution. Do not
+"simplify" the asynchronous one onto the graph.
+
+ThirdPartyNoticesGenerator output is compared byte for byte with committed
+files by its consumers: keep it deterministic (ordinal sorting, line feeds
+only, no dates, no machine paths).
 
 
 PACKAGING AND PUBLISHING

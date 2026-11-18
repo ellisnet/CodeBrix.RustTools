@@ -158,6 +158,88 @@ public sealed class CargoMetadata
     }
 
     /// <summary>
+    /// Returns the package ids whose code is linked into what a build of the given packages
+    /// produces, as far as the resolve graph tells: the root packages plus every package
+    /// reachable from them over normal dependency edges only. Build-dependency edges (crates
+    /// that only run inside build scripts) and dev-dependency edges are not followed, and a
+    /// procedural-macro package (<see cref="CargoMetadataPackage.IsProcMacro"/>) is left out
+    /// together with everything reachable only through it, because it runs inside the compiler
+    /// and is not part of the output. A root is always included. Each package id appears once,
+    /// roots first. This is a subset of <see cref="GetBuildClosure"/>. Run <c>cargo metadata</c>
+    /// with <see cref="CargoMetadataOptions.FilterPlatform"/> for the build's target triple so
+    /// that other platforms' dependencies are not in the graph. Code that a build script
+    /// generates or compiles (for example C sources bundled in a <c>-sys</c> crate) belongs to
+    /// the package that owns the build script, which is included when it is a normal
+    /// dependency. Empty when the metadata has no resolve graph (<c>--no-deps</c>).
+    /// </summary>
+    /// <param name="rootPackageIds">The package ids to start from (for example
+    /// <see cref="WorkspaceDefaultMembers"/>).</param>
+    /// <exception cref="ArgumentNullException"><paramref name="rootPackageIds"/> is
+    /// null.</exception>
+    public IReadOnlyList<string> GetLinkedClosure(IEnumerable<string> rootPackageIds)
+    {
+        ArgumentNullException.ThrowIfNull(rootPackageIds);
+        var result = new List<string>();
+        if (!HasResolve)
+        {
+            return result;
+        }
+
+        var nodes = new Dictionary<string, CargoResolveNode>(StringComparer.Ordinal);
+        foreach (var node in ResolveNodes)
+        {
+            nodes.TryAdd(node.Id, node);
+        }
+
+        var procMacros = new HashSet<string>(Packages.Where(p => p.IsProcMacro).Select(p => p.Id), StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var queue = new Queue<string>();
+        foreach (var id in rootPackageIds)
+        {
+            if (id != null && nodes.ContainsKey(id) && seen.Add(id))
+            {
+                result.Add(id);
+                queue.Enqueue(id);
+            }
+        }
+
+        while (queue.Count > 0)
+        {
+            var id = queue.Dequeue();
+            foreach (var dep in nodes[id].Deps)
+            {
+                if (string.IsNullOrEmpty(dep.PackageId) || !nodes.ContainsKey(dep.PackageId))
+                {
+                    continue;
+                }
+
+                if (dep.HasKind(CargoDependencyKind.Normal) && !procMacros.Contains(dep.PackageId) && seen.Add(dep.PackageId))
+                {
+                    result.Add(dep.PackageId);
+                    queue.Enqueue(dep.PackageId);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Returns the package ids a scoped operation starts from when the caller names none: the
+    /// resolve root when there is one, else the workspace's default members, else all of its
+    /// members.
+    /// </summary>
+    public IReadOnlyList<string> GetDefaultRootPackageIds()
+    {
+        if (!string.IsNullOrEmpty(ResolveRoot))
+        {
+            return new[] { ResolveRoot };
+        }
+
+        return WorkspaceDefaultMembers.Count > 0 ? WorkspaceDefaultMembers : WorkspaceMembers;
+    }
+
+    /// <summary>
     /// Joins the metadata of several runs of the same project (for example one
     /// <c>--filter-platform</c> run per target triple) into one whose packages are the union of
     /// theirs, for a license audit that covers every target. The workspace data and the resolve

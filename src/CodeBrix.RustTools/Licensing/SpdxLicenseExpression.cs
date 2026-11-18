@@ -122,6 +122,33 @@ public sealed class SpdxLicenseExpression
     }
 
     /// <summary>
+    /// Returns the part of the expression that is relied on under a policy: for a single
+    /// license, itself; for <c>AND</c>, every operand's election; for <c>OR</c>, one allowed
+    /// choice - the one that names the earliest entry of
+    /// <see cref="LicensePolicy.PreferredLicenses"/>, else the first allowed choice as written.
+    /// </summary>
+    /// <param name="policy">The policy.</param>
+    /// <returns>The elected expression, or <c>null</c> when the policy does not approve this
+    /// expression.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="policy"/> is null.</exception>
+    public SpdxLicenseExpression Elect(LicensePolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        if (Kind == SpdxExpressionKind.License)
+        {
+            return EvaluateNode(policy).Outcome == LicenseEvaluationOutcome.Approved ? this : null;
+        }
+
+        if (Kind == SpdxExpressionKind.And)
+        {
+            var parts = Operands.Select(o => o.Elect(policy)).ToList();
+            return parts.Any(p => p == null) ? null : Combine(SpdxExpressionKind.And, parts);
+        }
+
+        return ChooseOperand(policy)?.Elect(policy);
+    }
+
+    /// <summary>
     /// Returns the canonical text: upper-case operators, canonical identifiers, single spaces,
     /// and parentheses only where precedence needs them.
     /// </summary>
@@ -183,10 +210,10 @@ public sealed class SpdxLicenseExpression
             return (LicenseEvaluationOutcome.Approved, $"every license of {this} is allowed");
         }
 
-        var approved = results.FirstOrDefault(r => r.Result.Outcome == LicenseEvaluationOutcome.Approved);
-        if (approved.Node != null)
+        var chosen = ChooseOperand(policy);
+        if (chosen != null)
         {
-            return (LicenseEvaluationOutcome.Approved, $"{approved.Result.Reason} (chosen from {this})");
+            return (LicenseEvaluationOutcome.Approved, $"{chosen.EvaluateNode(policy).Reason} (chosen from {this})");
         }
 
         var undecided = results.Where(r => r.Result.Outcome == LicenseEvaluationOutcome.Unresolved).ToList();
@@ -196,6 +223,26 @@ public sealed class SpdxLicenseExpression
         }
 
         return (LicenseEvaluationOutcome.Rejected, $"none of the choices in {this} is allowed by the policy");
+    }
+
+    private SpdxLicenseExpression ChooseOperand(LicensePolicy policy)
+    {
+        var approved = Operands.Where(o => o.EvaluateNode(policy).Outcome == LicenseEvaluationOutcome.Approved).ToList();
+        if (approved.Count == 0)
+        {
+            return null;
+        }
+
+        foreach (var preferred in policy.PreferredLicenses)
+        {
+            var match = approved.FirstOrDefault(o => o.Licenses.Contains(preferred));
+            if (match != null)
+            {
+                return match;
+            }
+        }
+
+        return approved[0];
     }
 
     private static SpdxLicenseExpression CreateLicense(string token, SpdxLicenseException exception)

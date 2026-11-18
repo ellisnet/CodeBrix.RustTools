@@ -30,6 +30,15 @@ Feature areas:
   - License gate: SPDX license expressions evaluated against a policy for
     every crate in the resolved graph; a failed audit stops the build (or,
     with LicenseGateMode.ReportOnly, is reported while the build goes on).
+    The audit can be limited to what a build compiles or to what is linked
+    into its output, can scan each crate's folder for license files the
+    crate does not declare (bundled third-party source), and records which
+    license of an "A OR B" choice is relied on.
+  - Vendoring: runs `cargo vendor`, reads a vendor folder, and verifies it
+    against Cargo.lock and its own recorded checksums (nothing missing,
+    nothing stale, no file edited or added).
+  - Third-party notices: a deterministic notices text written from license
+    audits, with each distinct license text reproduced once.
   - Cargo commands (build, check, test, clean, doc, clippy, fmt, fetch) with
     typed diagnostics, artifacts, test counts, progress and cancellation
     that kills the whole cargo process tree. fetch downloads every
@@ -101,7 +110,11 @@ KEY NAMESPACES / USINGS
     using CodeBrix.RustTools.Projects;      // CargoProject, CargoManifest,
                                             // CargoLockFile, CargoMetadata
     using CodeBrix.RustTools.Licensing;     // LicensePolicy, LicenseAuditor,
-                                            // SPDX expressions
+                                            // SPDX expressions,
+                                            // BundledLicenseScanner
+    using CodeBrix.RustTools.Vendoring;     // CargoVendor, VendorFolder,
+                                            // VendorVerifier
+    using CodeBrix.RustTools.Notices;       // ThirdPartyNoticesGenerator
     using CodeBrix.RustTools.Building;      // CargoRunner, CargoBuildOptions,
                                             // results, diagnostics, progress
     using CodeBrix.RustTools.Running;       // BuiltBinaryRunner, RunOptions
@@ -164,6 +177,19 @@ RustWorkbench (sealed class, CodeBrix.RustTools) - the entry point
       CancellationToken cancellationToken = default)
       Runs `cargo metadata`, audits every crate, returns the report whether
       it passed or not.
+  Task<LicenseAuditReport> AuditLicensesAsync(CargoProject project,
+      LicensePolicy policy, CargoMetadataOptions metadataOptions,
+      LicenseAuditScope scope, CancellationToken cancellationToken = default)
+      Audits only the crates in scope: AllPackages, BuildClosure (what the
+      build compiles) or LinkedClosure (what is linked into the output:
+      no build-script-only crates, no procedural macros). The two closures
+      come from a second run, `cargo tree`, and are exact. Set
+      metadataOptions.FilterPlatform to the build's target triple.
+  Task<CargoVendorResult> VendorAsync(CargoProject project,
+      CargoVendorOptions options = null,
+      CancellationToken cancellationToken = default)
+      Runs `cargo vendor` (see Vendoring). A failed run is a result with
+      Success false, not an exception.
 
   Cargo commands (all return Task<CargoCommandResult> unless noted):
   RunCargoAsync(CargoProject project, CargoCommand command,
@@ -626,6 +652,17 @@ CargoProject (sealed class) - a project on disk
   Task<CargoMetadata> GetMetadataAsync(CargoMetadataOptions options = null,
       CancellationToken cancellationToken = default)
       ToolchainNotFoundException / CargoCommandException on failure.
+  Task<IReadOnlyList<CargoTreePackage>> GetTreePackagesAsync(
+      CargoMetadataOptions options = null, bool linkedOnly = false,
+      CancellationToken cancellationToken = default)
+      Runs `cargo tree` and returns every package a build compiles
+      (linkedOnly false) or links into its output (linkedOnly true), each
+      once. Exact, because cargo tree applies cargo's real feature
+      resolution; the resolve graph of `cargo metadata` unifies features
+      across build-time and run-time uses and so can list optional crates
+      a build never compiles. The platform is options.FilterPlatform, or
+      every platform when it is not set.
+CargoTreePackage: string Name, Version
 
 CargoMetadataOptions (sealed class)
   bool Offline, Locked, Frozen, NoDependencies, AllFeatures,
@@ -704,12 +741,22 @@ CargoMetadata (sealed class) - parsed `cargo metadata --format-version 1`
       metadata from --filter-platform (CargoMetadataOptions.FilterPlatform)
       so other platforms' dependencies are not in the graph. This is what
       the workbench counts for CargoProgress.Total.
+  IReadOnlyList<string> GetLinkedClosure(IEnumerable<string> rootPackageIds)
+      The package ids linked into what a build of the roots produces:
+      normal edges only, and a procedural-macro package is left out with
+      everything reachable only through it. A subset of GetBuildClosure.
+      Like it, this reads the resolve graph, so it never omits a linked
+      package but can include optional crates the build does not compile;
+      CargoProject.GetTreePackagesAsync(linkedOnly: true) is exact.
+  IReadOnlyList<string> GetDefaultRootPackageIds()
+      The resolve root, else the workspace's default members, else all
+      members.
 CargoMetadataPackage: string Id, Name, Version, License, LicenseFile,
   ManifestPath, Source, Description, Repository, Edition, RustVersion,
   ManifestDirectory, LicenseFilePath; IReadOnlyList<CargoMetadataTarget>
   Targets; IReadOnlyList<CargoMetadataDependency> Dependencies;
   IReadOnlyDictionary<string, IReadOnlyList<string>> Features; bool
-  IsLocal, IsRegistry, IsCratesIo, IsGit
+  IsLocal, IsRegistry, IsCratesIo, IsGit, IsProcMacro
 CargoMetadataTarget: string Name, SrcPath, Edition; IReadOnlyList<
   CargoTargetKind> Kinds, CrateTypes; IReadOnlyList<string>
   RequiredFeatures; CargoTargetKind Kind; bool HasKind(CargoTargetKind kind)
@@ -768,7 +815,12 @@ LicensePolicy (sealed class)
   ISet<OpenSourceLicense> AllowedLicenses; ISet<string> AllowedExceptions
   (case-insensitive); UnresolvedLicenseHandling UnresolvedLicenseHandling =
   Reject; bool ExemptWorkspaceMembers = true; IDictionary<string,string>
-  CrateOverrides (crate name -> reason, case-insensitive)
+  CrateOverrides (crate name -> reason, case-insensitive);
+  IList<OpenSourceLicense> PreferredLicenses (which allowed license of an
+  "A OR B" choice is elected, most preferred first; otherwise the first
+  allowed choice as written); BundledLicenseHandling BundledLicenseHandling
+  = Ignore; IDictionary<string,string> BundledLicenseOverrides (crate name
+  -> reason, case-insensitive)
   static LicensePolicy Permissive()     MIT, MIT-0, Apache-2.0,
       BSD-2-Clause, BSD-3-Clause, 0BSD, ISC, Zlib, BSL-1.0, Unicode-3.0,
       Unicode-DFS-2016, Unlicense, CC0-1.0
@@ -777,12 +829,22 @@ LicensePolicy (sealed class)
   LicensePolicy Allow(params OpenSourceLicense[] licenses)       fluent
   LicensePolicy AllowException(params string[] exceptionIds)     fluent
   LicensePolicy Override(string crateName, string reason)        fluent
+  LicensePolicy Prefer(params OpenSourceLicense[] licenses)      fluent;
+      preferring a license does not allow it
+  LicensePolicy AcceptBundledLicenses(string crateName, string reason)
+      fluent; accepts that crate's bundled license files whatever the scan
+      finds (its declared expression is still checked)
   bool IsAllowed(OpenSourceLicense license)   (an -or-later GNU license is
       allowed when a later version it can be used under is allowed)
   bool IsExceptionAllowed(SpdxLicenseException exception)
   LicensePolicy Clone()
 UnresolvedLicenseHandling: Reject (audit fails), Warn (passes, listed in
   report.Warnings), Allow (passes silently)
+BundledLicenseHandling: Ignore (no scan; the default), Report (scan, record
+  on each finding, list problems in report.Warnings), Enforce (scan, and
+  reject a crate that ships a license its expression does not declare and
+  the policy does not allow)
+LicenseAuditScope: AllPackages (default), BuildClosure, LinkedClosure
 
 LicenseAuditor (static class)
   Task<LicenseAuditReport> AuditAsync(CargoProject project,
@@ -791,24 +853,63 @@ LicenseAuditor (static class)
       LicensePolicy policy, CargoMetadataOptions metadataOptions,
       CancellationToken cancellationToken = default)
       ArgumentException when metadataOptions.NoDependencies is set.
+  Task<LicenseAuditReport> AuditAsync(CargoProject project,
+      LicensePolicy policy, CargoMetadataOptions metadataOptions,
+      LicenseAuditScope scope, CancellationToken cancellationToken = default)
+      For the two closures the crates in scope come from `cargo tree`
+      (exact).
   LicenseAuditReport Audit(CargoMetadata metadata, LicensePolicy policy)
       no process is run
+  LicenseAuditReport Audit(CargoMetadata metadata, LicensePolicy policy,
+      LicenseAuditScope scope, IEnumerable<string> rootPackageIds = null)
+      no process is run; the closures come from the resolve graph (never
+      too few crates, sometimes a few too many - see GetLinkedClosure).
+      ArgumentException when a closure is asked for and the metadata has
+      no resolve graph.
   CrateLicenseFinding Evaluate(CargoMetadataPackage package,
       bool isWorkspaceMember, LicensePolicy policy)
 
 LicenseAuditReport (sealed class)
   IReadOnlyList<CrateLicenseFinding> Findings (sorted by name, version);
-  LicensePolicy Policy; string WorkspaceRoot; bool Passed; int
+  LicensePolicy Policy; LicenseAuditScope Scope (the findings are for the
+  crates in scope only); string WorkspaceRoot; bool Passed; int
   ApprovedCount, RejectedCount, UnresolvedCount, ExemptCount;
-  IReadOnlyList<CrateLicenseFinding> BlockingFindings, Rejected, Unresolved;
-  IReadOnlyList<string> Warnings
+  IReadOnlyList<CrateLicenseFinding> BlockingFindings, Rejected, Unresolved,
+  WithDisallowedBundledLicenses; IReadOnlyList<string> Warnings
   CrateLicenseFinding GetFinding(string crateName)
   string ToSummaryText()        counts, then each blocking crate, then warnings
   void ThrowIfFailed()          LicensePolicyViolationException
 CrateLicenseFinding: string CrateName, Version, DeclaredExpression,
   LicenseFile, Reason, Source, ManifestPath, PackageId;
   SpdxLicenseExpression ParsedExpression; CrateLicenseStatus Status; bool
-  IsWorkspaceMember, IsBlocking
+  IsWorkspaceMember, IsBlocking; SpdxLicenseExpression ElectedExpression
+  (the part relied on: one choice of every OR; null unless approved);
+  string CrateDirectory; bool BundledLicensesScanned;
+  IReadOnlyList<BundledLicenseFinding> BundledLicenses,
+  DisallowedBundledLicenses; string BundledLicenseOverrideReason
+BundledLicenseFinding: BundledLicenseFile File; IReadOnlyList<
+  OpenSourceLicense> UndeclaredLicenses (recognised in the file but not
+  named by the crate's expression), DisallowedLicenses (those the policy
+  does not allow); bool IsDisallowed
+BundledLicenseFile: string RelativePath (forward slashes), FullPath; long
+  Length; IReadOnlyList<OpenSourceLicense> Licenses; bool IsIdentified,
+  WasTooLarge
+BundledLicenseScanner (static class) - what a crate folder really contains
+  IReadOnlyList<BundledLicenseFile> Scan(string directory,
+      BundledLicenseScanOptions options = null)
+      Every file named like a license file (LICENSE*, LICENCE*, COPYING*,
+      COPYRIGHT*, UNLICENSE*, NOTICE*, *LICENSE*, GPL*/LGPL*/AGPL*/MPL*)
+      at any depth, sorted by path, with the licenses recognised in its
+      text. Empty when the folder does not exist. Source-file headers are
+      not read. Symbolic links, .git, target and node_modules are skipped.
+  bool IsLicenseFileName(string fileName)
+  IReadOnlyList<OpenSourceLicense> IdentifyText(string text)
+      Recognition is by characteristic wording; a text can carry several
+      licenses; an unrecognised text gives an empty list.
+  string GetFamily(OpenSourceLicense license)
+      The SPDX id without -only / -or-later / -no-copyleft-exception;
+      declared and bundled licenses are compared by family.
+BundledLicenseScanOptions: int MaxDepth = 12; long MaxFileBytes = 2 MiB
 CrateLicenseStatus: Approved, Rejected, Unresolved, Exempt
   Unresolved = only a license-file, no license at all, an unknown SPDX id
   or an unparsable expression.
@@ -824,6 +925,10 @@ SpdxLicenseExpression (sealed class) - SPDX expression parser/evaluator
   SpdxLicenseException Exception; IReadOnlyList<SpdxLicenseExpression>
   Operands; IReadOnlyList<string> UnknownIdentifiers;
   IReadOnlyList<OpenSourceLicense> Licenses
+  SpdxLicenseExpression Elect(LicensePolicy policy)
+      The part relied on under the policy (one allowed choice of each OR,
+      by LicensePolicy.PreferredLicenses, else the first allowed as
+      written); null when the policy does not approve the expression.
   LicenseEvaluation Evaluate(LicensePolicy policy)  OR = any operand,
                                                     AND = every operand
   ToString()                                        canonical text
@@ -861,6 +966,89 @@ SpdxLicenseExceptionKind: Unknown, LlvmException, ClasspathException20,
   OpenJdkAssemblyException10, LinuxSyscallNote, MifException
 SpdxLicenseAttribute (attribute): string Id, Name; LicenseCategory
   Category; bool OsiApproved, FsfFree
+
+--- Vendoring (CodeBrix.RustTools.Vendoring) ---
+
+CargoVendor (static class)
+  Task<CargoVendorResult> RunAsync(CargoProject project,
+      CargoVendorOptions options = null,
+      CancellationToken cancellationToken = default)
+      Runs `cargo vendor`: copies the source of every crate in Cargo.lock
+      (optional and other-platform crates included) into one folder per
+      crate, each with a .cargo-checksum.json. cargo downloads what the
+      local cache lacks unless Offline / Frozen is set. cargo PRINTS the
+      source-replacement configuration and does not write it: put
+      result.SourceConfig into <project>/.cargo/config.toml yourself.
+      ToolchainNotFoundException when cargo is missing.
+  string BuildSourceConfig(string vendorDirectory)
+      The standard crates.io replacement text for .cargo/config.toml.
+  static readonly TimeSpan DefaultTimeout   30 minutes
+CargoVendorOptions: string VendorDirectory = "vendor" (full, or relative to
+  the project folder); bool Locked, Offline, Frozen, VersionedDirectories,
+  NoDelete, RespectSourceConfig; IList<string> AdditionalManifests (--sync),
+  ExtraArguments; TimeSpan? Timeout
+CargoVendorResult: bool Success, TimedOut; int ExitCode; string
+  VendorDirectory (full path), SourceConfig, StandardError, ErrorMessage,
+  CommandLine; TimeSpan Duration
+
+VendorFolder (sealed class)
+  static VendorFolder Load(string directory)   DirectoryNotFoundException
+  string Directory; IReadOnlyList<VendoredCrate> Crates (sorted by name,
+  version); IReadOnlyList<VendoredCrate> Find(string name);
+  VendoredCrate Find(string name, string version)   null when absent
+  const string ChecksumFileName = ".cargo-checksum.json"
+VendoredCrate: string Name, Version, Directory, DirectoryName,
+  PackageChecksum (equals the crate's Cargo.lock checksum), ReadError; bool
+  HasChecksumFile; IReadOnlyDictionary<string,string> FileChecksums
+  (relative path -> SHA-256)
+
+VendorVerifier (static class) - is the folder a faithful, untouched copy?
+  VendorVerificationReport Verify(string vendorDirectory,
+      string lockFilePath, VendorVerificationOptions options = null)
+  VendorVerificationReport Verify(VendorFolder vendor,
+      CargoLockFile lockFile, VendorVerificationOptions options = null)
+      lockFile null = check only the folder's own recorded checksums.
+      Nothing is run or changed.
+VendorVerificationOptions: bool VerifyFileContents = true,
+  ReportExtraFiles = true, ReportUnexpectedCrates = true
+VendorVerificationReport: string VendorDirectory, LockFilePath;
+  IReadOnlyList<VendorIssue> Issues; int CratesChecked, FilesChecked; bool
+  Passed; IReadOnlyList<VendorIssue> OfKind(VendorIssueKind kind); string
+  ToSummaryText(); void ThrowIfFailed()   VendorVerificationException
+VendorIssue: VendorIssueKind Kind; string CrateName, Version, RelativePath
+  (null for crate-level issues), Message
+VendorIssueKind: MissingCrate, UnexpectedCrate, PackageChecksumMismatch,
+  UnreadableCrate, ModifiedFile, MissingFile, ExtraFile
+VendorVerificationException (CodeBrix.RustTools): string Summary;
+  VendorVerificationReport Report
+
+--- Notices (CodeBrix.RustTools.Notices) ---
+
+ThirdPartyNoticesGenerator (static class)
+  string Generate(string title, LicenseAuditReport report,
+      CargoLockFile lockFile = null, ThirdPartyNoticesOptions options = null)
+  string Generate(IEnumerable<ThirdPartyNoticesSection> sections,
+      ThirdPartyNoticesOptions options = null)
+      One section per audit, crates sorted by name and version. Each crate:
+      declared license, "Used under" (the elected expression, when it
+      differs), source, Cargo.lock checksum, and its license files. Then a
+      "License texts" part with each distinct text once. Line feeds only
+      and deterministic, so the output can be compared with a committed
+      copy. The license files are read from each finding's CrateDirectory,
+      so the crates must be on this machine.
+  IReadOnlyList<BundledLicenseFile> SelectLicenseFiles(
+      CrateLicenseFinding finding, IEnumerable<BundledLicenseFile> files,
+      LicensePolicy policy)
+      Which files' text is reproduced: unrecognised files (copyright and
+      notice files), and recognised files carrying a license the policy
+      allows that is elected or not named by the declared expression at
+      all. The alternative that was not elected, and any license the
+      policy does not allow, is left out.
+ThirdPartyNoticesSection: string Title, Introduction; LicenseAuditReport
+  Report; CargoLockFile LockFile
+ThirdPartyNoticesOptions: string Header; bool IncludeLicenseTexts = true,
+  IncludeChecksums = true, IncludeWorkspaceMembers = false; long
+  MaxLicenseTextBytes = 256 KiB; int RuleWidth = 80
 
 --- Building (CodeBrix.RustTools.Building) ---
 
@@ -1648,6 +1836,76 @@ Example 13 - Custom tool locations, environment and offline builds
         new CargoBuildOptions { Offline = true });
 
 
+Example 14 - Vendor a project, gate what ships, and write the notices
+---------------------------------------------------------------------
+    using System;
+    using System.IO;
+    using CodeBrix.RustTools;
+    using CodeBrix.RustTools.Licensing;
+    using CodeBrix.RustTools.Notices;
+    using CodeBrix.RustTools.Projects;
+    using CodeBrix.RustTools.Vendoring;
+
+    var workbench = new RustWorkbench();
+    CargoProject project = workbench.OpenProject("/work/webapp");
+    string lockPath = Path.Combine(project.Directory, "Cargo.lock");
+
+    // 1. Copy every crate of Cargo.lock into ./vendor and point cargo at it.
+    CargoVendorResult vendored = await workbench.VendorAsync(
+        project, new CargoVendorOptions { Locked = true });
+    if (!vendored.Success)
+    {
+        Console.WriteLine(vendored.ErrorMessage);
+        return;
+    }
+    Directory.CreateDirectory(Path.Combine(project.Directory, ".cargo"));
+    File.WriteAllText(
+        Path.Combine(project.Directory, ".cargo", "config.toml"),
+        vendored.SourceConfig + "\n");
+
+    // 2. Later (every build): is the folder still exactly what was vendored?
+    VendorVerifier.Verify(vendored.VendorDirectory, lockPath).ThrowIfFailed();
+
+    // 3. A strict policy for what is linked into the WebAssembly output, a
+    //    wider one for everything that is merely vendored.
+    LicensePolicy strict = new LicensePolicy()
+        .Allow(OpenSourceLicense.Apache20, OpenSourceLicense.Mit,
+               OpenSourceLicense.Bsd3Clause, OpenSourceLicense.Unicode30)
+        .Prefer(OpenSourceLicense.Apache20);     // elect Apache-2.0 of
+                                                 // "MIT OR Apache-2.0"
+    strict.BundledLicenseHandling = BundledLicenseHandling.Enforce;
+    LicensePolicy wide = strict.Clone().Allow(OpenSourceLicense.Isc);
+
+    var offline = new CargoMetadataOptions
+    {
+        Frozen = true, FilterPlatform = "wasm32-unknown-unknown",
+    };
+    LicenseAuditReport linked = await workbench.AuditLicensesAsync(
+        project, strict, offline, LicenseAuditScope.LinkedClosure);
+    LicenseAuditReport everything = await workbench.AuditLicensesAsync(
+        project, wide, new CargoMetadataOptions { Frozen = true });
+    linked.ThrowIfFailed();          // LicensePolicyViolationException
+    everything.ThrowIfFailed();
+
+    // 4. The notices text; compare it with the committed file.
+    CargoLockFile lockFile = CargoLockFile.Load(lockPath);
+    string notices = ThirdPartyNoticesGenerator.Generate(
+        new[]
+        {
+            new ThirdPartyNoticesSection
+            {
+                Title = "Compiled into the application",
+                Report = linked, LockFile = lockFile,
+            },
+            new ThirdPartyNoticesSection
+            {
+                Title = "Vendored (all platforms)",
+                Report = everything, LockFile = lockFile,
+            },
+        });
+    File.WriteAllText("THIRD-PARTY-NOTICES.txt", notices);
+
+
 MINIMUM VIABLE PROJECT TEMPLATE
 ===============================
 RustBuild.csproj:
@@ -1763,6 +2021,33 @@ COMMON PITFALLS TO AVOID
   Allow.
 - Workspace members are exempt by default (ExemptWorkspaceMembers = true);
   set it to false to check your own crates' licenses too.
+- A crate's license expression describes the crate as its author declared
+  it, not what its folder contains. A -sys crate can declare
+  "MIT OR Apache-2.0" for its Rust wrapper and bundle a C library under
+  another license. Set policy.BundledLicenseHandling to Report or Enforce
+  to scan the crate folders; with the default (Ignore) nothing is scanned.
+- The bundled-license scan needs the crate folders on THIS machine (a
+  vendor folder or cargo's registry cache). A finding whose folder is not
+  here has BundledLicensesScanned false and is judged on its expression
+  alone - which is always the case for metadata read inside a container by
+  CodeBrix.RustTools.Docker.
+- An undeclared license that the policy ALLOWS never fails a crate; it is
+  recorded in finding.BundledLicenses. A dual-licensed bundled library
+  ("BSD OR GPL") shows up as an undeclared GPL text: after reviewing it,
+  accept it with policy.AcceptBundledLicenses(crateName, reason).
+- LicenseAuditScope.LinkedClosure answers "what ends up in the output";
+  the audit without a scope answers "what is in the dependency graph".
+  They need different FilterPlatform settings: the build's target triple
+  for the closures, none to cover every platform.
+- `cargo vendor` copies every crate of Cargo.lock, including optional
+  dependencies that are switched off and crates for other platforms, so a
+  vendor folder usually holds more crates than `cargo metadata` lists.
+  Audit with CargoMetadataOptions.AllFeatures and no FilterPlatform to
+  cover what is vendored.
+- VendorVerifier reports a file added to a vendored crate folder
+  (ExtraFile) as an issue, and `cargo vendor` rewrites those folders on
+  its next run: keep your own notes and patches beside the vendor folder,
+  never inside it.
 - `cargo metadata` needs every dependency's manifest. With Offline it works
   only when the lockfile's crates are already in the local registry cache;
   otherwise it fails with CargoCommandException (the gate inherits the
@@ -1855,7 +2140,12 @@ WHAT THIS PACKAGE DOES NOT DO
 - It does not publish crates, edit Cargo.toml or Cargo.lock, or write to
   crates.io; registry access is read-only.
 - It does not decide legal questions: the license gate checks declared SPDX
-  metadata against your policy, it does not read license texts.
+  metadata against your policy. The optional bundled-license scan
+  recognises well-known license texts in files named like license files; it
+  does not read source-file headers, and a text it does not recognise is
+  recorded as such, never judged.
+- It does not write .cargo/config.toml after vendoring, and it does not
+  edit or repair a vendor folder; it reports what differs.
 - It does not support operating systems other than Windows, macOS and Linux;
   apt-specific guidance is given only for Debian-based distributions.
 
@@ -1939,6 +2229,17 @@ Find projects:  CargoProjectLocator.FindProjectRoots(folder)
 Policy:         LicensePolicy.Permissive().Allow(...).Override(name, why)
 Audit:          var a = await wb.AuditLicensesAsync(p, policy); a.Passed
 Gate a build:   new CargoBuildOptions { LicensePolicy = policy }
+Linked only:    await wb.AuditLicensesAsync(p, policy, metaOptions,
+                    LicenseAuditScope.LinkedClosure)
+Bundled files:  policy.BundledLicenseHandling = BundledLicenseHandling.Enforce
+Elect:          policy.Prefer(OpenSourceLicense.Apache20)
+
+--- Vendoring and notices ---
+Vendor:         var v = await wb.VendorAsync(p, new CargoVendorOptions
+                    { Locked = true }); write v.SourceConfig to
+                    .cargo/config.toml
+Verify:         VendorVerifier.Verify(vendorDir, lockPath).ThrowIfFailed()
+Notices:        ThirdPartyNoticesGenerator.Generate("Crates", audit, lock)
 
 --- Cargo ---
 Build:          var b = await wb.BuildAsync(p, options, progress, ct);

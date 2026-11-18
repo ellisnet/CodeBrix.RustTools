@@ -303,4 +303,57 @@ public class CargoProjectTests
         //Assert
         await act.Should().ThrowAsync<ToolchainNotFoundException>();
     }
+
+    [Fact]
+    public void BuildTreeArguments_asks_for_bare_package_lines_of_the_chosen_edges_and_platform()
+    {
+        //Arrange
+        var options = new CargoMetadataOptions { Offline = true, Locked = true, FilterPlatform = " wasm32-unknown-unknown ", NoDefaultFeatures = true };
+        options.Features.Add("web");
+        options.Features.Add("router");
+
+        //Act
+        var linked = CargoProject.BuildTreeArguments("/w/Cargo.toml", options, linkedOnly: true);
+        var built = CargoProject.BuildTreeArguments("/w/Cargo.toml", new CargoMetadataOptions { Frozen = true, AllFeatures = true }, linkedOnly: false);
+
+        //Assert
+        linked.Should().ContainInOrder("tree", "--manifest-path", "/w/Cargo.toml", "--prefix", "none", "--format", "{p}", "--edges", "no-dev,no-build,no-proc-macro", "--target", "wasm32-unknown-unknown", "--offline", "--locked", "--no-default-features", "--features", "web,router");
+        built.Should().ContainInOrder("--edges", "no-dev", "--target", "all", "--frozen", "--all-features");
+        built.Should().NotContain("--offline");
+    }
+
+    [Fact]
+    public void ParseTreePackages_reads_each_package_once_and_ignores_annotations()
+    {
+        //Arrange
+        var output = "app v0.1.0 (/work/app)\nserde v1.0.229\nserde_derive v1.0.229 (proc-macro)\nserde v1.0.229 (*)\n\nwarning: something\nmemchr v2.8.3\nserde v1.0.200\n";
+
+        //Act
+        var packages = CargoProject.ParseTreePackages(output);
+
+        //Assert
+        packages.Select(p => p.ToString()).Should().ContainInOrder("app v0.1.0", "serde v1.0.229", "serde_derive v1.0.229", "memchr v2.8.3", "serde v1.0.200");
+        packages.Should().HaveCount(5);
+        CargoProject.ParseTreePackages(null).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task GetTreePackagesAsync_lists_fewer_packages_when_only_what_is_linked_is_asked_for()
+    {
+        //Arrange
+        CargoAvailability.SkipIfMissing();
+        using var sandbox = SampleSandbox.FromSample(2);
+        var project = CargoProject.Open(sandbox.Directory);
+        var options = new CargoMetadataOptions { Locked = true };
+
+        //Act
+        var built = await project.GetTreePackagesAsync(options, linkedOnly: false, TestContext.Current.CancellationToken);
+        var linked = await project.GetTreePackagesAsync(options, linkedOnly: true, TestContext.Current.CancellationToken);
+
+        //Assert
+        built.Select(p => p.Name).Should().Contain("serde_derive");
+        linked.Select(p => p.Name).Should().NotContain("serde_derive");
+        linked.Select(p => p.Name).Should().Contain("serde").And.Contain("test_project_02");
+        linked.Count.Should().BeLessThan(built.Count);
+    }
 }

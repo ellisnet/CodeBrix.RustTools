@@ -268,6 +268,74 @@ public sealed class CargoProject
         return CargoMetadata.Parse(result.StandardOutput);
     }
 
+    /// <summary>
+    /// Runs <c>cargo tree</c> for this manifest and returns the name and version of every
+    /// package a build compiles (<paramref name="linkedOnly"/> false: normal and build
+    /// dependencies, procedural macros included) or links into its output
+    /// (<paramref name="linkedOnly"/> true: normal dependencies only, without build-script-only
+    /// crates and procedural macros). Unlike the resolve graph of <c>cargo metadata</c>, which
+    /// unifies features across build-time and run-time uses and so lists optional crates that a
+    /// build never compiles, <c>cargo tree</c> applies cargo's real feature resolution, so this
+    /// is the exact set. The platform is <see cref="CargoMetadataOptions.FilterPlatform"/>, or
+    /// every platform when it is not set; the offline / locked / frozen and feature options
+    /// apply as for <see cref="GetMetadataAsync"/>.
+    /// </summary>
+    /// <param name="options">The options, or <c>null</c>.</param>
+    /// <param name="linkedOnly">True for what is linked; false for everything compiled.</param>
+    /// <param name="cancellationToken">Cancels the run (the cargo process tree is killed).</param>
+    /// <returns>Every package once, the roots included, in the order cargo printed them.</returns>
+    /// <exception cref="ToolchainNotFoundException">cargo is not installed.</exception>
+    /// <exception cref="CargoCommandException">cargo failed or timed out.</exception>
+    public async Task<IReadOnlyList<CargoTreePackage>> GetTreePackagesAsync(CargoMetadataOptions options = null, bool linkedOnly = false, CancellationToken cancellationToken = default)
+    {
+        options ??= new CargoMetadataOptions();
+        var locator = new ExecutableLocator(Options);
+        var cargo = locator.Locate(RustTool.Cargo);
+        if (cargo == null)
+        {
+            var guidance = new[] { InstallGuidanceProvider.GetGuidance(InstallGuidanceTopic.InstallRust, HostOperatingSystem.Detect()) };
+            throw new ToolchainNotFoundException(
+                $"cargo was not found (searched {locator.DescribeSearch()}). Install Rust to read the project's dependency tree.",
+                null,
+                guidance);
+        }
+
+        var request = new ProcessRunRequest(cargo)
+        {
+            WorkingDirectory = Directory,
+            Timeout = options.Timeout ?? DefaultMetadataTimeout,
+        };
+        foreach (var argument in BuildTreeArguments(ManifestPath, options, linkedOnly))
+        {
+            request.Arguments.Add(argument);
+        }
+
+        foreach (var pair in RustToolchainDetector.BuildProbeEnvironment(Options))
+        {
+            request.Environment[pair.Key] = pair.Value;
+        }
+
+        if (!request.Environment.ContainsKey("CARGO_TERM_COLOR"))
+        {
+            request.Environment["CARGO_TERM_COLOR"] = "never";
+        }
+
+        var result = await ProcessRunner.RunAsync(request, cancellationToken).ConfigureAwait(false);
+        if (result.TimedOut)
+        {
+            throw new CargoCommandException($"'{result.CommandLine}' timed out after {request.Timeout}.", null, result.StandardError, Array.Empty<InstallGuidance>());
+        }
+
+        if (result.ExitCode != 0)
+        {
+            var error = result.StandardError.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("error", StringComparison.Ordinal))
+                ?? result.StandardError.Trim();
+            throw new CargoCommandException($"cargo tree failed (exit code {result.ExitCode}): {error}", result.ExitCode, result.StandardError, Array.Empty<InstallGuidance>());
+        }
+
+        return ParseTreePackages(result.StandardOutput);
+    }
+
     /// <inheritdoc />
     public override string ToString() => Name == null ? $"workspace {ManifestPath}" : $"{Name} ({ManifestPath})";
 
@@ -321,6 +389,77 @@ public sealed class CargoProject
 
         arguments.AddRange(options.ExtraArguments);
         return arguments;
+    }
+
+    /// <summary>
+    /// Builds the <c>cargo tree</c> argument list (without the executable).
+    /// </summary>
+    internal static IReadOnlyList<string> BuildTreeArguments(string manifestPath, CargoMetadataOptions options, bool linkedOnly)
+    {
+        var arguments = new List<string>
+        {
+            "tree", "--manifest-path", manifestPath, "--prefix", "none", "--format", "{p}",
+            "--edges", linkedOnly ? "no-dev,no-build,no-proc-macro" : "no-dev",
+            "--target", string.IsNullOrWhiteSpace(options.FilterPlatform) ? "all" : options.FilterPlatform.Trim(),
+        };
+        if (options.Offline)
+        {
+            arguments.Add("--offline");
+        }
+
+        if (options.Locked)
+        {
+            arguments.Add("--locked");
+        }
+
+        if (options.Frozen)
+        {
+            arguments.Add("--frozen");
+        }
+
+        if (options.AllFeatures)
+        {
+            arguments.Add("--all-features");
+        }
+
+        if (options.NoDefaultFeatures)
+        {
+            arguments.Add("--no-default-features");
+        }
+
+        if (options.Features.Count > 0)
+        {
+            arguments.Add("--features");
+            arguments.Add(string.Join(",", options.Features));
+        }
+
+        return arguments;
+    }
+
+    /// <summary>
+    /// Reads the output of <c>cargo tree --prefix none --format {p}</c>: one
+    /// "name vVERSION [(proc-macro)] [(path)] [(*)]" line per package occurrence.
+    /// </summary>
+    internal static IReadOnlyList<CargoTreePackage> ParseTreePackages(string output)
+    {
+        var result = new List<CargoTreePackage>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var raw in (output ?? string.Empty).Split('\n'))
+        {
+            var parts = raw.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2 || parts[1].Length < 2 || parts[1][0] != 'v' || !char.IsAsciiDigit(parts[1][1]))
+            {
+                continue;
+            }
+
+            var version = parts[1].Substring(1);
+            if (seen.Add(parts[0] + "\n" + version))
+            {
+                result.Add(new CargoTreePackage { Name = parts[0], Version = version });
+            }
+        }
+
+        return result;
     }
 
     private bool FileExists(string relativePath) => File.Exists(Path.Combine(Directory, relativePath));

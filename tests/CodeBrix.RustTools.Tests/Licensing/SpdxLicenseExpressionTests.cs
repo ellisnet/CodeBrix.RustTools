@@ -202,4 +202,54 @@ public class SpdxLicenseExpressionTests
         //Assert
         act.Should().Throw<ArgumentNullException>();
     }
+
+    [Theory]
+    [InlineData("MIT OR Apache-2.0", "Apache-2.0")]
+    [InlineData("Apache-2.0 OR MIT", "Apache-2.0")]
+    [InlineData("(MIT OR Apache-2.0) AND Unicode-3.0", "Apache-2.0 AND Unicode-3.0")]
+    [InlineData("MIT OR Apache-2.0 OR LGPL-2.1-or-later", "Apache-2.0")]
+    [InlineData("Zlib OR GPL-3.0-only", "Zlib")]
+    [InlineData("ISC", "ISC")]
+    public void Elect_chooses_the_preferred_allowed_license(string expression, string expected)
+    {
+        //Arrange
+        var policy = LicensePolicy.Permissive().Prefer(OpenSourceLicense.Apache20, OpenSourceLicense.Mit);
+
+        //Act
+        var elected = SpdxLicenseExpression.Parse(expression).Elect(policy);
+
+        //Assert
+        elected.ToString().Should().Be(expected);
+    }
+
+    [Fact]
+    public void Elect_takes_the_first_allowed_choice_as_written_without_preferences()
+        => SpdxLicenseExpression.Parse("GPL-3.0-only OR MIT OR Apache-2.0").Elect(LicensePolicy.Permissive()).ToString().Should().Be("MIT");
+
+    [Fact]
+    public void Elect_returns_null_when_the_expression_is_not_approved()
+    {
+        //Arrange
+        Action noPolicy = () => SpdxLicenseExpression.Parse("MIT").Elect(null);
+
+        //Assert
+        SpdxLicenseExpression.Parse("GPL-3.0-only").Elect(LicensePolicy.Permissive()).Should().BeNull();
+        SpdxLicenseExpression.Parse("MIT AND GPL-3.0-only").Elect(LicensePolicy.Permissive()).Should().BeNull();
+        SpdxLicenseExpression.Parse("Proprietary-1.0 OR GPL-3.0-only").Elect(LicensePolicy.Permissive()).Should().BeNull();
+        noPolicy.Should().Throw<ArgumentNullException>();
+    }
+
+    [Fact]
+    public void Evaluate_names_the_preferred_choice_in_its_reason()
+    {
+        //Arrange
+        var policy = LicensePolicy.Permissive().Prefer(OpenSourceLicense.Apache20);
+
+        //Act
+        var evaluation = SpdxLicenseExpression.Parse("MIT OR Apache-2.0").Evaluate(policy);
+
+        //Assert
+        evaluation.IsApproved.Should().BeTrue();
+        evaluation.Reason.Should().StartWith("Apache-2.0 is allowed");
+    }
 }

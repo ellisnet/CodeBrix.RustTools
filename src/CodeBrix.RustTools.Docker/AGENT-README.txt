@@ -47,6 +47,10 @@ Feature areas:
     container and the sibling package's LicenseAuditor applies your
     LicensePolicy BEFORE anything compiles (or, with
     LicenseGateMode.ReportOnly, reports the audit and builds anyway).
+    The audit judges each crate's declared license expression; the
+    sibling package's bundled-license scan (BundledLicenseHandling) reads
+    crate folders on the host and so does not apply to crates that exist
+    only inside the container.
   - Artifact retrieval: executables and libraries copied out to a host
     folder - flat, per target, or in the NuGet runtimes/<rid>/native
     layout - with size, SHA-256 and the execute bit.

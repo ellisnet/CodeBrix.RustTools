@@ -221,4 +221,119 @@ public class CargoMetadataTests
         union.WorkspaceMembers.Should().Equal(metadata.WorkspaceMembers);
         CargoMetadata.Union(new[] { first }).Should().BeSameAs(first);
     }
+
+    [Fact]
+    public void GetLinkedClosure_follows_normal_edges_only_and_stops_at_procedural_macros()
+    {
+        //Arrange
+        var app = TestMetadata.Local("app", "0.1.0");
+        var runtime = TestMetadata.Registry("runtime", "1.0.0");
+        var deep = TestMetadata.Registry("deep", "1.0.0");
+        var buildTool = TestMetadata.Registry("build-tool", "1.0.0");
+        var devTool = TestMetadata.Registry("dev-tool", "1.0.0");
+        var macroHelper = TestMetadata.Registry("macro-helper", "1.0.0");
+        var macro = new CargoMetadataPackage
+        {
+            Id = TestMetadata.RegistryId("derive", "1.0.0"),
+            Name = "derive",
+            Version = "1.0.0",
+            Source = TestMetadata.CratesIo,
+            Targets = new[] { new CargoMetadataTarget { Name = "derive", Kinds = new[] { CargoTargetKind.ProcMacro }, CrateTypes = new[] { CargoTargetKind.ProcMacro } } },
+        };
+        var metadata = TestMetadata.Graph(
+            new[] { app },
+            new[] { runtime, deep, buildTool, devTool, macro, macroHelper },
+            new CargoResolveNode
+            {
+                Id = app.Id,
+                Deps = new[]
+                {
+                    Edge(runtime, CargoDependencyKind.Normal),
+                    Edge(macro, CargoDependencyKind.Normal),
+                    Edge(buildTool, CargoDependencyKind.Build),
+                    Edge(devTool, CargoDependencyKind.Dev),
+                },
+            },
+            TestMetadata.Node(runtime, deep),
+            TestMetadata.Node(deep),
+            TestMetadata.Node(macro, macroHelper),
+            TestMetadata.Node(macroHelper),
+            TestMetadata.Node(buildTool),
+            TestMetadata.Node(devTool));
+
+        //Act
+        var linked = metadata.GetLinkedClosure(new[] { app.Id });
+        var built = metadata.GetBuildClosure(new[] { app.Id });
+
+        //Assert
+        linked.Should().ContainInOrder(app.Id, runtime.Id, deep.Id);
+        linked.Should().HaveCount(3);
+        built.Should().Contain(macro.Id).And.Contain(macroHelper.Id).And.Contain(buildTool.Id);
+        macro.IsProcMacro.Should().BeTrue();
+        runtime.IsProcMacro.Should().BeFalse();
+    }
+
+    [Fact]
+    public void GetLinkedClosure_keeps_a_crate_reached_both_through_a_macro_and_directly()
+    {
+        //Arrange
+        var app = TestMetadata.Local("app", "0.1.0");
+        var shared = TestMetadata.Registry("shared", "1.0.0");
+        var macro = new CargoMetadataPackage
+        {
+            Id = TestMetadata.RegistryId("derive", "1.0.0"),
+            Name = "derive",
+            Version = "1.0.0",
+            Source = TestMetadata.CratesIo,
+            Targets = new[] { new CargoMetadataTarget { Name = "derive", Kinds = new[] { CargoTargetKind.ProcMacro } } },
+        };
+        var metadata = TestMetadata.Graph(
+            new[] { app },
+            new[] { shared, macro },
+            TestMetadata.Node(app, macro, shared),
+            TestMetadata.Node(macro, shared),
+            TestMetadata.Node(shared));
+
+        //Act
+        var linked = metadata.GetLinkedClosure(new[] { app.Id });
+
+        //Assert
+        linked.Should().BeEquivalentTo(new[] { app.Id, shared.Id });
+    }
+
+    [Fact]
+    public void GetLinkedClosure_is_empty_without_a_resolve_graph_and_rejects_null_roots()
+    {
+        //Arrange
+        var metadata = TestMetadata.Graph(new[] { TestMetadata.Local("app", "0.1.0") }, Array.Empty<CargoMetadataPackage>());
+        Action act = () => metadata.GetLinkedClosure(null);
+
+        //Assert
+        metadata.GetLinkedClosure(metadata.WorkspaceMembers).Should().BeEmpty();
+        act.Should().Throw<ArgumentNullException>();
+    }
+
+    [Fact]
+    public void GetDefaultRootPackageIds_prefers_the_resolve_root_then_default_members_then_members()
+    {
+        //Arrange
+        var a = TestMetadata.Local("a", "0.1.0");
+        var b = TestMetadata.Local("b", "0.1.0");
+        var single = TestMetadata.Graph(new[] { a }, Array.Empty<CargoMetadataPackage>());
+        var workspace = TestMetadata.Graph(new[] { a, b }, Array.Empty<CargoMetadataPackage>());
+        var withDefaults = new CargoMetadata { WorkspaceMembers = new[] { a.Id, b.Id }, WorkspaceDefaultMembers = new[] { b.Id } };
+
+        //Assert
+        single.GetDefaultRootPackageIds().Should().BeEquivalentTo(new[] { a.Id });
+        workspace.GetDefaultRootPackageIds().Should().BeEquivalentTo(new[] { a.Id, b.Id });
+        withDefaults.GetDefaultRootPackageIds().Should().BeEquivalentTo(new[] { b.Id });
+    }
+
+    private static CargoResolveDependency Edge(CargoMetadataPackage package, CargoDependencyKind kind)
+        => new CargoResolveDependency
+        {
+            Name = package.Name.Replace('-', '_'),
+            PackageId = package.Id,
+            DepKinds = new[] { new CargoResolveDependencyKind { Kind = kind } },
+        };
 }

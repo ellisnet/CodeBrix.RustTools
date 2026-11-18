@@ -41,6 +41,25 @@ public sealed class LicensePolicy
     /// such as a crate that ships only a license file.</summary>
     public IDictionary<string, string> CrateOverrides { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The licenses to choose first when a crate offers a choice (<c>A OR B</c>) and
+    /// the policy allows more than one of them, most preferred first (for example Apache-2.0
+    /// ahead of MIT). When none of the allowed choices is listed here, the first allowed choice
+    /// as the crate wrote it is chosen. The chosen license is the one a
+    /// <see cref="CrateLicenseFinding.ElectedExpression"/> names.</summary>
+    public IList<OpenSourceLicense> PreferredLicenses { get; } = new List<OpenSourceLicense>();
+
+    /// <summary>Whether the audit also scans each crate's folder for license files and what it
+    /// does about an undeclared license the policy does not allow; default
+    /// <see cref="Licensing.BundledLicenseHandling.Ignore"/> (no scan).</summary>
+    public BundledLicenseHandling BundledLicenseHandling { get; set; } = BundledLicenseHandling.Ignore;
+
+    /// <summary>Crates (by name, case-insensitive) whose bundled license files have been
+    /// reviewed by hand and are accepted whatever the scan finds, mapped to the reason
+    /// (recorded in the finding). The crate's declared license expression is still checked.
+    /// Use for a crate that ships a license text it does not rely on, such as one side of a
+    /// dual license.</summary>
+    public IDictionary<string, string> BundledLicenseOverrides { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// A policy that allows the common permissive and public-domain licenses: MIT, MIT-0,
     /// Apache-2.0, BSD-2-Clause, BSD-3-Clause, 0BSD, ISC, Zlib, BSL-1.0, Unicode-3.0,
@@ -123,6 +142,39 @@ public sealed class LicensePolicy
     }
 
     /// <summary>
+    /// Appends licenses to <see cref="PreferredLicenses"/> (skipping any already listed) and
+    /// returns this policy. Preferring a license does not allow it.
+    /// </summary>
+    /// <param name="licenses">The licenses, most preferred first.</param>
+    public LicensePolicy Prefer(params OpenSourceLicense[] licenses)
+    {
+        ArgumentNullException.ThrowIfNull(licenses);
+        foreach (var license in licenses)
+        {
+            if (!PreferredLicenses.Contains(license))
+            {
+                PreferredLicenses.Add(license);
+            }
+        }
+
+        return this;
+    }
+
+    /// <summary>
+    /// Accepts a crate's bundled license files whatever the scan finds (adds to
+    /// <see cref="BundledLicenseOverrides"/>) and returns this policy.
+    /// </summary>
+    /// <param name="crateName">The crate name.</param>
+    /// <param name="reason">Why the bundled files are acceptable (recorded in the finding).</param>
+    /// <exception cref="ArgumentException"><paramref name="crateName"/> is blank.</exception>
+    public LicensePolicy AcceptBundledLicenses(string crateName, string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(crateName);
+        BundledLicenseOverrides[crateName.Trim()] = string.IsNullOrWhiteSpace(reason) ? "bundled license files accepted by an override" : reason;
+        return this;
+    }
+
+    /// <summary>
     /// True when the policy allows <paramref name="license"/>. An <c>-or-later</c> GNU license
     /// is also allowed when a later version it can be used under is allowed (for example
     /// GPL-2.0-or-later when GPL-3.0-only is allowed).
@@ -148,6 +200,13 @@ public sealed class LicensePolicy
             UnresolvedLicenseHandling = UnresolvedLicenseHandling,
             ExemptWorkspaceMembers = ExemptWorkspaceMembers,
         };
+        copy.BundledLicenseHandling = BundledLicenseHandling;
+        copy.Prefer(PreferredLicenses.ToArray());
+        foreach (var pair in BundledLicenseOverrides)
+        {
+            copy.BundledLicenseOverrides[pair.Key] = pair.Value;
+        }
+
         copy.Allow(AllowedLicenses.ToArray());
         copy.AllowException(AllowedExceptions.ToArray());
         foreach (var pair in CrateOverrides)

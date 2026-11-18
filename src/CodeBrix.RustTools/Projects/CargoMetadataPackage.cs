@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace CodeBrix.RustTools.Projects;
 
@@ -75,6 +76,10 @@ public sealed class CargoMetadataPackage
 
     /// <summary>True for packages from a git repository.</summary>
     public bool IsGit => Source != null && Source.StartsWith("git+", StringComparison.Ordinal);
+
+    /// <summary>True when the package's library is a procedural macro: a compiler plug-in that
+    /// runs while its dependents compile and is not itself linked into what they produce.</summary>
+    public bool IsProcMacro => Targets.Any(t => t.HasKind(CargoTargetKind.ProcMacro) || t.CrateTypes.Contains(CargoTargetKind.ProcMacro));
 
     /// <inheritdoc />
     public override string ToString() => $"{Name} v{Version}";

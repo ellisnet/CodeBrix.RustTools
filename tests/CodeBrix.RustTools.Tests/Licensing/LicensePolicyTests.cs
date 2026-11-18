@@ -90,4 +90,56 @@ public class LicensePolicyTests
     [Fact]
     public void ToString_lists_the_allowed_identifiers()
         => new LicensePolicy().Allow(OpenSourceLicense.Mit, OpenSourceLicense.Apache20).ToString().Should().StartWith("Allowed: Apache-2.0, MIT");
+
+    [Fact]
+    public void Prefer_appends_in_order_without_duplicates_and_does_not_allow()
+    {
+        //Arrange
+        var policy = new LicensePolicy();
+
+        //Act
+        var returned = policy.Prefer(OpenSourceLicense.Apache20, OpenSourceLicense.Mit).Prefer(OpenSourceLicense.Apache20, OpenSourceLicense.Isc);
+
+        //Assert
+        returned.Should().BeSameAs(policy);
+        policy.PreferredLicenses.Should().ContainInOrder(OpenSourceLicense.Apache20, OpenSourceLicense.Mit, OpenSourceLicense.Isc);
+        policy.PreferredLicenses.Should().HaveCount(3);
+        policy.IsAllowed(OpenSourceLicense.Apache20).Should().BeFalse();
+    }
+
+    [Fact]
+    public void AcceptBundledLicenses_records_the_reason_case_insensitively()
+    {
+        //Arrange
+        var policy = new LicensePolicy();
+        Action blank = () => policy.AcceptBundledLicenses(" ", "x");
+
+        //Act
+        policy.AcceptBundledLicenses("Zstd-Sys", "BSD side used").AcceptBundledLicenses("other", null);
+
+        //Assert
+        policy.BundledLicenseOverrides["zstd-sys"].Should().Be("BSD side used");
+        policy.BundledLicenseOverrides["other"].Should().NotBeNullOrWhiteSpace();
+        blank.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void Clone_copies_the_preferences_and_the_bundled_license_settings()
+    {
+        //Arrange
+        var policy = LicensePolicy.Permissive().Prefer(OpenSourceLicense.Apache20).AcceptBundledLicenses("zstd-sys", "BSD side used");
+        policy.BundledLicenseHandling = BundledLicenseHandling.Enforce;
+
+        //Act
+        var copy = policy.Clone();
+        copy.Prefer(OpenSourceLicense.Mit);
+        copy.BundledLicenseOverrides.Clear();
+
+        //Assert
+        copy.BundledLicenseHandling.Should().Be(BundledLicenseHandling.Enforce);
+        copy.PreferredLicenses.Should().ContainInOrder(OpenSourceLicense.Apache20, OpenSourceLicense.Mit);
+        policy.PreferredLicenses.Should().ContainSingle();
+        policy.BundledLicenseOverrides.Should().ContainKey("zstd-sys");
+        new LicensePolicy().BundledLicenseHandling.Should().Be(BundledLicenseHandling.Ignore);
+    }
 }
