@@ -133,7 +133,7 @@ public class WebGpuLinkLiveTests
         notes.Should().Contain(n => n.Contains("links " + WebGpuLinkVerifier.ExpectedLinkName(target.Value) + ", so the loader reuses"));
         reported.Should().Be(CodeBrixWebGpuNative.ApiVersion);
         reported.Should().Be(CodeBrixWebGpuNative.ExpectedApiVersion);
-        reported.Should().Be(2u);
+        reported.Should().Be(4u);
         builtAgainst.Should().Be(CodeBrixWebGpuNative.ExpectedApiVersion);
         if (mapped != null)
         {

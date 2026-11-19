@@ -470,7 +470,7 @@ public class HostEndToEndTests
         csproj.Should().Contain("<PackageReference Include=\"CodeBrix.WebGpu.Native.MitLicenseForever\" Version=\"" + result.Record.WebGpuNativeVersion + "\" />");
         var loader = File.ReadAllText(Path.Combine(result.Wrapper.ProjectDirectory, "Native", "WgpuLinkProbeNative.cs"));
         loader.IndexOf("CodeBrixWebGpuNative.EnsureLoaded();", StringComparison.Ordinal).Should().BeLessThan(loader.IndexOf("NativeLibrary.SetDllImportResolver", StringComparison.Ordinal));
-        EndToEndKit.Lines(output).Should().Equal("api=2", "built=2");
+        EndToEndKit.Lines(output).Should().Equal("api=4", "built=4");
         EndToEndKit.Log(nameof(a_webgpu_linked_cdylib_is_verified_recorded_and_called_after_the_engine_is_loaded), stopwatch, withAndroid ? "with android-arm64" : "host target only");
     }
 

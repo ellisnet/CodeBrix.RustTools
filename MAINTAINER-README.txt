@@ -618,7 +618,7 @@ The CrateBuilder suite (tests/CodeBrix.RustTools.CrateBuilder.Tests):
     (host triple; linux-arm64 with the cross gcc; android-arm64 at API 33
     with an NDK - each skips by name without its toolchain), verify the link,
     and on the host load the module AFTER CodeBrixWebGpuNative.EnsureLoaded(),
-    call probe_api_version (== 2) and check /proc/self/maps holds exactly one
+    call probe_api_version (== 4) and check /proc/self/maps holds exactly one
     libcodebrix_wgpu.so. The "does not reference the engine" warning path is
     tested on the .NET runtime's own libSystem.Native.so (Linux only).
   * The API extractor's live tests build the tool once into

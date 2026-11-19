@@ -284,7 +284,7 @@ public class DockerEndToEndTests : IClassFixture<DockerEndToEndFixture>
         {
             var output = await EndToEndKit.RunConsumerAppAsync(Path.Combine(root, "app"), result.Wrapper.ProjectPath,
                 "using System;\nusing E2E.DockerProbe;\n\nConsole.WriteLine(\"api=\" + WgpuLinkProbe.ProbeApiVersion());\nConsole.WriteLine(\"built=\" + WgpuLinkProbe.ProbeBuiltApiVersion());\n");
-            EndToEndKit.Lines(output).Should().Equal("api=2", "built=2");
+            EndToEndKit.Lines(output).Should().Equal("api=4", "built=4");
         }
 
         EndToEndKit.Log(nameof(a_webgpu_linked_cdylib_is_built_for_linux_windows_and_android_in_docker_at_the_webgpu_api_level_and_called), stopwatch);
