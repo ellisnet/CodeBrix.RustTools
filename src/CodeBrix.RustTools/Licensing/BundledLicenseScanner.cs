@@ -20,6 +20,8 @@ public static class BundledLicenseScanner
 
     private static readonly string[] NameContains = { "LICENSE", "LICENCE" };
 
+    private const string PerlTermsExpression = "Artistic-1.0-Perl OR GPL-1.0-or-later";
+
     private static readonly string[] FamilyNameStarts = { "GPL", "LGPL", "AGPL", "MPL" };
 
     private static readonly HashSet<string> SkippedExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -92,6 +94,8 @@ public static class BundledLicenseScanner
     /// Recognises the licenses in a text by their characteristic wording. A text can carry
     /// several (a notices file, or a dual-license statement). GNU license texts are reported as
     /// the <c>-only</c> member unless the text itself says "or any later version" in a grant.
+    /// A text offered under the terms of Perl 5 is reported as <c>Artistic-1.0-Perl</c> and
+    /// <c>GPL-1.0-or-later</c>; <see cref="IdentifyChoice"/> tells that these are alternatives.
     /// </summary>
     /// <param name="text">The text of a license file.</param>
     /// <returns>The recognised licenses, in enum order; empty when none was recognised.</returns>
@@ -104,6 +108,12 @@ public static class BundledLicenseScanner
         }
 
         var t = Normalize(text);
+        var perlTerms = IsPerlTerms(t);
+        if (perlTerms)
+        {
+            found.Add(OpenSourceLicense.Artistic10Perl);
+            found.Add(OpenSourceLicense.Gpl10OrLater);
+        }
 
         if (t.Contains("gnu affero general public license version 3, 19 november 2007", StringComparison.Ordinal))
         {
@@ -135,8 +145,13 @@ public static class BundledLicenseScanner
             found.Add(OpenSourceLicense.Gpl20Only);
         }
 
-        AddGnuGrants(t, "under the terms of the gnu general public license", OpenSourceLicense.Gpl20Only, OpenSourceLicense.Gpl20OrLater, OpenSourceLicense.Gpl30Only, OpenSourceLicense.Gpl30OrLater, found);
-        AddGnuGrants(t, "under the terms of the gnu affero general public license", null, null, OpenSourceLicense.Agpl30Only, OpenSourceLicense.Agpl30OrLater, found);
+        if (t.Contains("gnu general public license version 1, february 1989", StringComparison.Ordinal) && !found.Contains(OpenSourceLicense.Gpl10OrLater))
+        {
+            found.Add(OpenSourceLicense.Gpl10Only);
+        }
+
+        AddGnuGrants(t, "under the terms of the gnu general public license", OpenSourceLicense.Gpl10Only, OpenSourceLicense.Gpl10OrLater, OpenSourceLicense.Gpl20Only, OpenSourceLicense.Gpl20OrLater, OpenSourceLicense.Gpl30Only, OpenSourceLicense.Gpl30OrLater, found);
+        AddGnuGrants(t, "under the terms of the gnu affero general public license", null, null, null, null, OpenSourceLicense.Agpl30Only, OpenSourceLicense.Agpl30OrLater, found);
 
         if (t.Contains("mozilla public license version 2.0", StringComparison.Ordinal)
             || t.Contains("mozilla public license, version 2.0", StringComparison.Ordinal)
@@ -272,6 +287,16 @@ public static class BundledLicenseScanner
             found.Add(OpenSourceLicense.Artistic20);
         }
 
+        if (t.Contains("copyright holder maintains some semblance of artistic control over the development of the package", StringComparison.Ordinal))
+        {
+            // The wording Perl 5 itself ships has a clause the plain Artistic License 1.0 lacks.
+            // A text offered under "the same terms as Perl" is the Perl license whichever
+            // wording is appended to it.
+            found.Add(perlTerms || t.Contains("comparably compiled subroutines in other languages", StringComparison.Ordinal)
+                ? OpenSourceLicense.Artistic10Perl
+                : OpenSourceLicense.Artistic10);
+        }
+
         if (t.Contains("microsoft public license (ms-pl)", StringComparison.Ordinal))
         {
             found.Add(OpenSourceLicense.MsPl);
@@ -295,6 +320,26 @@ public static class BundledLicenseScanner
     }
 
     /// <summary>
+    /// Recognises a text that offers its licenses as ALTERNATIVES the recipient chooses
+    /// between, and returns that choice as an expression. Only a statement that is a choice by
+    /// its own words is recognised: the terms of Perl 5 ("the same terms as Perl itself"; the
+    /// GNU General Public License version 1 or later, or the Artistic License), returned as
+    /// <c>Artistic-1.0-Perl OR GPL-1.0-or-later</c>. Two license texts that merely sit in the
+    /// same file are not a choice.
+    /// </summary>
+    /// <param name="text">The text of a license file.</param>
+    /// <returns>The choice, or <c>null</c> when the text states none.</returns>
+    public static SpdxLicenseExpression IdentifyChoice(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        return IsPerlTerms(Normalize(text)) ? SpdxLicenseExpression.Parse(PerlTermsExpression) : null;
+    }
+
+    /// <summary>
     /// The identifier that groups the versions of one license that differ only in their
     /// "only" / "or later" / exception suffix: the SPDX identifier without a trailing
     /// <c>-only</c>, <c>-or-later</c> or <c>-no-copyleft-exception</c>. A license text cannot
@@ -315,9 +360,17 @@ public static class BundledLicenseScanner
         return id;
     }
 
+    private static bool IsPerlTerms(string t)
+        => t.Contains("the same terms as the perl 5 programming language system itself", StringComparison.Ordinal)
+            || t.Contains("under the same terms as perl itself", StringComparison.Ordinal)
+            || t.Contains("under the same terms as perl 5 itself", StringComparison.Ordinal)
+            || t.Contains("a) the gnu general public license as published by the free software foundation; either version 1, or (at your option) any later version, or b) the \"artistic license\"", StringComparison.Ordinal);
+
     private static void AddGnuGrants(
         string t,
         string grant,
+        OpenSourceLicense? version1Only,
+        OpenSourceLicense? version1OrLater,
         OpenSourceLicense? version2Only,
         OpenSourceLicense? version2OrLater,
         OpenSourceLicense version3Only,
@@ -341,9 +394,16 @@ public static class BundledLicenseScanner
                     found.Add(later ? version3OrLater : version3Only);
                 }
             }
-            else if (window.Contains("version 2", StringComparison.Ordinal) && version2Only.HasValue && !found.Contains(version2Only.Value))
+            else if (window.Contains("version 2", StringComparison.Ordinal))
             {
-                found.Add(later ? version2OrLater.Value : version2Only.Value);
+                if (version2Only.HasValue && !found.Contains(version2Only.Value))
+                {
+                    found.Add(later ? version2OrLater.Value : version2Only.Value);
+                }
+            }
+            else if (window.Contains("version 1", StringComparison.Ordinal) && version1Only.HasValue && !found.Contains(version1Only.Value))
+            {
+                found.Add(later ? version1OrLater.Value : version1Only.Value);
             }
 
             index = t.IndexOf(grant, index + grant.Length, StringComparison.Ordinal);
@@ -391,11 +451,14 @@ public static class BundledLicenseScanner
             var file = (FileInfo)entry;
             var tooLarge = file.Length > options.MaxFileBytes;
             IReadOnlyList<OpenSourceLicense> licenses = Array.Empty<OpenSourceLicense>();
+            SpdxLicenseExpression choice = null;
             if (!tooLarge)
             {
                 try
                 {
-                    licenses = IdentifyText(File.ReadAllText(file.FullName, Encoding.UTF8));
+                    var text = File.ReadAllText(file.FullName, Encoding.UTF8);
+                    licenses = IdentifyText(text);
+                    choice = IdentifyChoice(text);
                 }
                 catch (IOException)
                 {
@@ -413,6 +476,7 @@ public static class BundledLicenseScanner
                 FullPath = file.FullName,
                 Length = file.Length,
                 Licenses = licenses,
+                ChoiceExpression = choice,
                 WasTooLarge = tooLarge,
             });
         }

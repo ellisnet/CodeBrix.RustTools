@@ -209,7 +209,10 @@ public static class ThirdPartyNoticesGenerator
                     textsByHash[hash] = text;
                 }
 
-                references.Add($"{file.RelativePath} [{text.Id}]");
+                var electedChoice = policy == null ? null : file.ElectChoice(policy);
+                references.Add(electedChoice == null
+                    ? $"{file.RelativePath} [{text.Id}]"
+                    : $"{file.RelativePath} [{text.Id}] (offers a choice: {file.ChoiceExpression}; used under {electedChoice})");
             }
 
             if (references.Count > 0)

@@ -19,6 +19,8 @@ public sealed class OpenSourceLicenseInfo
 
     private static readonly Dictionary<string, OpenSourceLicense> DeprecatedIds = new Dictionary<string, OpenSourceLicense>(StringComparer.OrdinalIgnoreCase)
     {
+        ["GPL-1.0"] = OpenSourceLicense.Gpl10Only,
+        ["GPL-1.0+"] = OpenSourceLicense.Gpl10OrLater,
         ["GPL-2.0"] = OpenSourceLicense.Gpl20Only,
         ["GPL-2.0+"] = OpenSourceLicense.Gpl20OrLater,
         ["GPL-3.0"] = OpenSourceLicense.Gpl30Only,

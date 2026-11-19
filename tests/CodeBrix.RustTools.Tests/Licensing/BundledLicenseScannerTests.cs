@@ -17,6 +17,107 @@ public class BundledLicenseScannerTests
 
     internal const string Bsd3Text = "Redistribution and use in source and binary forms, with or without modification, are permitted provided that:\n1. Redistributions of source code must retain the above copyright notice.\n2. Redistributions in binary form must reproduce the above copyright notice.\n3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products.\n";
 
+    internal const string Gpl1Title = "                    GNU GENERAL PUBLIC LICENSE\n                     Version 1, February 1989\n\n Everyone is permitted to copy and distribute verbatim copies of this license document.\n";
+
+    internal const string Artistic1Text = "The Artistic License\n\nPreamble\n\nThe intent of this document is to state the conditions under which a Package\nmay be copied, such that the Copyright Holder maintains some semblance of\nartistic control over the development of the package, while giving the users of\nthe package the right to use and distribute the Package.\n\n7. C or perl subroutines supplied by you and linked into this Package shall not\nbe considered part of this Package.\n";
+
+    internal const string PerlTermsStatement = "This is free software; you can redistribute it and/or modify it under\nthe same terms as the Perl 5 programming language system itself.\n\nTerms of the Perl programming language system itself\n\na) the GNU General Public License as published by the Free\n   Software Foundation; either version 1, or (at your option) any\n   later version, or\nb) the \"Artistic License\"\n";
+
+    internal const string PerlTermsFile = PerlTermsStatement + "\n--- The GNU General Public License, Version 1, February 1989 ---\n\n" + Gpl1Title + "\n    under the terms of the GNU General Public License as published by\n    the Free Software Foundation; either version 1, or (at your option)\n    any later version.\n\n--- The Artistic License 1.0 ---\n\n" + Artistic1Text;
+
+    [Fact]
+    public void IdentifyText_recognises_the_gpl_version_1_title()
+        => BundledLicenseScanner.IdentifyText(Gpl1Title).Should().ContainSingle().Which.Should().Be(OpenSourceLicense.Gpl10Only);
+
+    [Fact]
+    public void IdentifyText_reads_a_version_1_grant_notice_on_its_own()
+    {
+        //Arrange
+        var text = "This program is free software; you can redistribute it under the terms of the GNU General Public License as published by the Free Software Foundation; either version 1, or (at your option) any later version.";
+
+        //Act
+        var licenses = BundledLicenseScanner.IdentifyText(text);
+
+        //Assert
+        licenses.Should().ContainSingle().Which.Should().Be(OpenSourceLicense.Gpl10OrLater);
+    }
+
+    [Fact]
+    public void IdentifyText_tells_the_plain_artistic_license_from_the_perl_wording()
+    {
+        //Arrange
+        var perlWording = Artistic1Text + "\n7. C subroutines (or comparably compiled subroutines in other languages) supplied by you and linked into this Package shall not be considered part of this Package.\n";
+
+        //Assert
+        BundledLicenseScanner.IdentifyText(Artistic1Text).Should().ContainSingle().Which.Should().Be(OpenSourceLicense.Artistic10);
+        BundledLicenseScanner.IdentifyText(perlWording).Should().ContainSingle().Which.Should().Be(OpenSourceLicense.Artistic10Perl);
+        BundledLicenseScanner.IdentifyText("The Artistic License 2.0\n\nThe intent is that the Copyright Holder maintains some artistic control over the development of that Package.").Should().ContainSingle().Which.Should().Be(OpenSourceLicense.Artistic20);
+    }
+
+    [Fact]
+    public void IdentifyText_reads_a_perl_terms_file_as_its_two_alternatives()
+    {
+        //Act
+        var licenses = BundledLicenseScanner.IdentifyText(PerlTermsFile);
+
+        //Assert
+        licenses.Should().BeEquivalentTo(new[] { OpenSourceLicense.Artistic10Perl, OpenSourceLicense.Gpl10OrLater });
+    }
+
+    [Theory]
+    [InlineData("You may use this module under the same terms as Perl itself.")]
+    [InlineData("it under the same terms as Perl 5 itself")]
+    public void IdentifyChoice_recognises_the_terms_of_perl(string text)
+        => BundledLicenseScanner.IdentifyChoice(text).ToString().Should().Be("Artistic-1.0-Perl OR GPL-1.0-or-later");
+
+    [Fact]
+    public void IdentifyChoice_recognises_the_statement_in_a_perl_terms_file()
+        => BundledLicenseScanner.IdentifyChoice(PerlTermsFile).ToString().Should().Be("Artistic-1.0-Perl OR GPL-1.0-or-later");
+
+    [Fact]
+    public void IdentifyChoice_is_null_for_texts_that_state_no_choice()
+    {
+        //Assert
+        BundledLicenseScanner.IdentifyChoice(MitText + "\n" + Gpl2Title).Should().BeNull();
+        BundledLicenseScanner.IdentifyChoice(Gpl1Title + "\n" + Artistic1Text).Should().BeNull();
+        BundledLicenseScanner.IdentifyChoice(" ").Should().BeNull();
+        BundledLicenseScanner.IdentifyChoice(null).Should().BeNull();
+    }
+
+    [Fact]
+    public void ElectChoice_elects_the_allowed_alternative_and_refuses_a_file_with_a_license_outside_the_choice()
+    {
+        //Arrange
+        var choice = BundledLicenseScanner.IdentifyChoice(PerlTermsStatement);
+        var pure = new BundledLicenseFile { RelativePath = "LICENSE", Licenses = new[] { OpenSourceLicense.Artistic10Perl, OpenSourceLicense.Gpl10OrLater }, ChoiceExpression = choice };
+        var mixed = new BundledLicenseFile { RelativePath = "NOTICE", Licenses = new[] { OpenSourceLicense.Mit, OpenSourceLicense.Artistic10Perl, OpenSourceLicense.Gpl10OrLater }, ChoiceExpression = choice };
+        var none = new BundledLicenseFile { RelativePath = "COPYING", Licenses = new[] { OpenSourceLicense.Gpl20Only } };
+        var artistic = LicensePolicy.Permissive().Allow(OpenSourceLicense.Artistic10Perl);
+
+        //Assert
+        pure.ElectChoice(artistic).ToString().Should().Be("Artistic-1.0-Perl");
+        pure.ElectChoice(LicensePolicy.Permissive()).Should().BeNull();
+        mixed.ElectChoice(artistic).Should().BeNull();
+        none.ElectChoice(artistic).Should().BeNull();
+    }
+
+    [Fact]
+    public void Scan_records_the_choice_a_file_states()
+    {
+        //Arrange
+        using var sandbox = SampleSandbox.CreateEmpty();
+        sandbox.WriteFile("perl/LICENSE", PerlTermsFile);
+        sandbox.WriteFile("LICENSE", MitText);
+
+        //Act
+        var files = BundledLicenseScanner.Scan(sandbox.Directory);
+
+        //Assert
+        files.Single(f => f.RelativePath == "LICENSE").ChoiceExpression.Should().BeNull();
+        files.Single(f => f.RelativePath == "perl/LICENSE").ChoiceExpression.ToString().Should().Be("Artistic-1.0-Perl OR GPL-1.0-or-later");
+        files.Single(f => f.RelativePath == "perl/LICENSE").ToString().Should().Be("perl/LICENSE (a choice: Artistic-1.0-Perl OR GPL-1.0-or-later)");
+    }
+
     [Theory]
     [InlineData("LICENSE", true)]
     [InlineData("license.md", true)]

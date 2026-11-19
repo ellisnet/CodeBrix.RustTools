@@ -276,11 +276,15 @@ public static class LicenseAuditor
         return files.Select(file =>
         {
             var undeclared = file.Licenses.Where(l => !declaredFamilies.Contains(BundledLicenseScanner.GetFamily(l))).ToList();
+            var elected = file.ElectChoice(policy);
             return new BundledLicenseFinding
             {
                 File = file,
                 UndeclaredLicenses = undeclared,
-                DisallowedLicenses = undeclared.Where(l => !policy.IsAllowed(l)).ToList(),
+                ElectedExpression = elected,
+                DisallowedLicenses = elected != null
+                    ? Array.Empty<OpenSourceLicense>()
+                    : undeclared.Where(l => !policy.IsAllowed(l)).ToList(),
             };
         }).ToList();
     }

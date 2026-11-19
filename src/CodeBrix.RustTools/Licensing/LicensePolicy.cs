@@ -14,6 +14,7 @@ public sealed class LicensePolicy
 {
     private static readonly Dictionary<OpenSourceLicense, OpenSourceLicense[]> LaterVersions = new Dictionary<OpenSourceLicense, OpenSourceLicense[]>
     {
+        [OpenSourceLicense.Gpl10OrLater] = new[] { OpenSourceLicense.Gpl20Only, OpenSourceLicense.Gpl20OrLater, OpenSourceLicense.Gpl30Only, OpenSourceLicense.Gpl30OrLater },
         [OpenSourceLicense.Gpl20OrLater] = new[] { OpenSourceLicense.Gpl30Only, OpenSourceLicense.Gpl30OrLater },
         [OpenSourceLicense.Lgpl20OrLater] = new[] { OpenSourceLicense.Lgpl21Only, OpenSourceLicense.Lgpl21OrLater, OpenSourceLicense.Lgpl30Only, OpenSourceLicense.Lgpl30OrLater },
         [OpenSourceLicense.Lgpl21OrLater] = new[] { OpenSourceLicense.Lgpl30Only, OpenSourceLicense.Lgpl30OrLater },

@@ -890,10 +890,17 @@ CrateLicenseFinding: string CrateName, Version, DeclaredExpression,
 BundledLicenseFinding: BundledLicenseFile File; IReadOnlyList<
   OpenSourceLicense> UndeclaredLicenses (recognised in the file but not
   named by the crate's expression), DisallowedLicenses (those the policy
-  does not allow); bool IsDisallowed
+  does not allow; empty when the file offers a choice and the policy
+  allows one alternative); SpdxLicenseExpression ElectedExpression (the
+  alternative relied on for such a file, else null); bool IsDisallowed
 BundledLicenseFile: string RelativePath (forward slashes), FullPath; long
-  Length; IReadOnlyList<OpenSourceLicense> Licenses; bool IsIdentified,
-  WasTooLarge
+  Length; IReadOnlyList<OpenSourceLicense> Licenses; SpdxLicenseExpression
+  ChoiceExpression (the choice the file's own text offers between its
+  licenses, else null); bool IsIdentified, WasTooLarge
+  SpdxLicenseExpression ElectChoice(LicensePolicy policy)
+      The alternative relied on under the policy. Null when the file states
+      no choice, carries a license outside the choice, or the policy
+      allows none of the alternatives.
 BundledLicenseScanner (static class) - what a crate folder really contains
   IReadOnlyList<BundledLicenseFile> Scan(string directory,
       BundledLicenseScanOptions options = null)
@@ -906,6 +913,11 @@ BundledLicenseScanner (static class) - what a crate folder really contains
   IReadOnlyList<OpenSourceLicense> IdentifyText(string text)
       Recognition is by characteristic wording; a text can carry several
       licenses; an unrecognised text gives an empty list.
+  SpdxLicenseExpression IdentifyChoice(string text)
+      The choice a text offers between its licenses BY ITS OWN WORDS, else
+      null. Recognised: the terms of Perl 5 ("the same terms as Perl
+      itself"), returned as "Artistic-1.0-Perl OR GPL-1.0-or-later". Two
+      license texts that merely share a file are not a choice.
   string GetFamily(OpenSourceLicense license)
       The SPDX id without -only / -or-later / -no-copyleft-exception;
       declared and bundled licenses are compared by family.
@@ -941,7 +953,7 @@ OpenSourceLicense (enum) - SPDX licenses, each tagged with
   Mit, Mit0, Apache20, Bsd2Clause, Bsd3Clause, ZeroBsd, Isc, Zlib, Bsl10,
   Unlicense, Cc010, Unicode30, UnicodeDfs2016, Mpl20, Lgpl21Only,
   Lgpl30OrLater, Gpl20Only, Gpl30Only, Gpl30OrLater, Agpl30Only, Epl20,
-  Cddl10, Artistic20, OpenSsl, PostgreSql, Ofl11, CcBy40, CcBySa40, Wtfpl,
+  Cddl10, Artistic20, Artistic10Perl, OpenSsl, PostgreSql, Ofl11, CcBy40, CcBySa40, Wtfpl,
   BlueOak100, MsPl, Ruby, Vim, X11 (and more - see the enum).
 OpenSourceLicenseInfo (sealed class)
   OpenSourceLicense License; string SpdxId, Name; LicenseCategory Category;
@@ -2033,8 +2045,13 @@ COMMON PITFALLS TO AVOID
   CodeBrix.RustTools.Docker.
 - An undeclared license that the policy ALLOWS never fails a crate; it is
   recorded in finding.BundledLicenses. A dual-licensed bundled library
-  ("BSD OR GPL") shows up as an undeclared GPL text: after reviewing it,
-  accept it with policy.AcceptBundledLicenses(crateName, reason).
+  ("BSD OR GPL") whose two texts sit in separate files shows up as an
+  undeclared GPL text: after reviewing it, accept it with
+  policy.AcceptBundledLicenses(crateName, reason).
+- A bundled file whose own text offers a choice (the terms of Perl 5) is
+  judged as that choice: it passes when the policy allows one alternative,
+  with no override, and the finding and the notices name the alternative
+  used. The notices still reproduce the file whole, both texts included.
 - LicenseAuditScope.LinkedClosure answers "what ends up in the output";
   the audit without a scope answers "what is in the dependency graph".
   They need different FilterPlatform settings: the build's target triple

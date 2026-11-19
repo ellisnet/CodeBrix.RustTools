@@ -18,7 +18,14 @@ public sealed class BundledLicenseFinding
     /// <c>GPL-2.0-or-later</c>).</summary>
     public IReadOnlyList<OpenSourceLicense> UndeclaredLicenses { get; init; } = Array.Empty<OpenSourceLicense>();
 
-    /// <summary>The <see cref="UndeclaredLicenses"/> that the policy does not allow.</summary>
+    /// <summary>The alternative relied on when the file offers a choice between its licenses
+    /// and the policy allows one of them (see <see cref="BundledLicenseFile.ElectChoice"/>);
+    /// <c>null</c> otherwise. The alternatives that were not elected are not relied on and are
+    /// not in <see cref="DisallowedLicenses"/>.</summary>
+    public SpdxLicenseExpression ElectedExpression { get; init; }
+
+    /// <summary>The <see cref="UndeclaredLicenses"/> that the policy does not allow. Empty
+    /// when the file offers a choice and the policy allows one of the alternatives.</summary>
     public IReadOnlyList<OpenSourceLicense> DisallowedLicenses { get; init; } = Array.Empty<OpenSourceLicense>();
 
     /// <summary>True when the file carries an undeclared license the policy does not allow.</summary>
@@ -28,5 +35,7 @@ public sealed class BundledLicenseFinding
     public override string ToString()
         => IsDisallowed
             ? $"{File?.RelativePath}: undeclared and not allowed: {string.Join(", ", DisallowedLicenses.Select(OpenSourceLicenseInfo.ToSpdxId))}"
+            : ElectedExpression != null
+            ? $"{File?.RelativePath}: a choice ({File?.ChoiceExpression}); used under {ElectedExpression}"
             : File?.ToString() ?? string.Empty;
 }

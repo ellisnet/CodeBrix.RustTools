@@ -116,6 +116,15 @@ public enum OpenSourceLicense
     [SpdxLicense("Artistic-2.0", "Artistic License 2.0", LicenseCategory.Permissive, osiApproved: true, fsfFree: true)]
     Artistic20,
 
+    /// <summary>Artistic-1.0: Artistic License 1.0.</summary>
+    [SpdxLicense("Artistic-1.0", "Artistic License 1.0", LicenseCategory.Permissive, osiApproved: true, fsfFree: false)]
+    Artistic10,
+
+    /// <summary>Artistic-1.0-Perl: Artistic License 1.0 as offered with Perl 5 (one side of
+    /// the "same terms as Perl itself" choice; the other is GPL-1.0-or-later).</summary>
+    [SpdxLicense("Artistic-1.0-Perl", "Artistic License 1.0 (Perl)", LicenseCategory.Permissive, osiApproved: true, fsfFree: false)]
+    Artistic10Perl,
+
     /// <summary>MS-PL: Microsoft Public License.</summary>
     [SpdxLicense("MS-PL", "Microsoft Public License", LicenseCategory.Permissive, osiApproved: true, fsfFree: true)]
     MsPl,
@@ -191,6 +200,14 @@ public enum OpenSourceLicense
     /// <summary>OFL-1.1: SIL Open Font License 1.1.</summary>
     [SpdxLicense("OFL-1.1", "SIL Open Font License 1.1", LicenseCategory.WeakCopyleft, osiApproved: true, fsfFree: true)]
     Ofl11,
+
+    /// <summary>GPL-1.0-only: GNU General Public License v1.0 only.</summary>
+    [SpdxLicense("GPL-1.0-only", "GNU General Public License v1.0 only", LicenseCategory.StrongCopyleft, osiApproved: false, fsfFree: false)]
+    Gpl10Only,
+
+    /// <summary>GPL-1.0-or-later: GNU General Public License v1.0 or later.</summary>
+    [SpdxLicense("GPL-1.0-or-later", "GNU General Public License v1.0 or later", LicenseCategory.StrongCopyleft, osiApproved: false, fsfFree: false)]
+    Gpl10OrLater,
 
     /// <summary>GPL-2.0-only: GNU General Public License v2.0 only.</summary>
     [SpdxLicense("GPL-2.0-only", "GNU General Public License v2.0 only", LicenseCategory.StrongCopyleft, osiApproved: true, fsfFree: true)]

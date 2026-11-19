@@ -725,6 +725,13 @@ punctuation kept). When adding or changing a rule:
     charge"); match far enough into the sentence to tell them apart.
   - A text the rules do not recognise must stay unrecognised. Never guess
     from the file name.
+  - IdentifyChoice may only return a choice that the text states in its own
+    words (today: the terms of Perl 5). A choice waives the alternatives
+    that are not elected, so a rule that inferred one from two texts
+    sharing a file would let a copyleft text through. Every license of a
+    choice must also be reported by IdentifyText, and
+    BundledLicenseFile.ElectChoice must keep refusing a file that carries a
+    license outside the choice.
   - Try a change against a real corpus as well as the unit tests: scan the
     crate folders of a large dependency tree (cargo's registry cache or a
     vendor folder) and read the undeclared and unrecognised results.

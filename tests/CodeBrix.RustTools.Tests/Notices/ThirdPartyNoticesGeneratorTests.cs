@@ -106,6 +106,24 @@ public class ThirdPartyNoticesGeneratorTests
     }
 
     [Fact]
+    public void Generate_names_the_alternative_used_for_a_bundled_file_that_offers_a_choice()
+    {
+        //Arrange
+        using var sandbox = SampleSandbox.CreateEmpty();
+        var wrapper = Crate(sandbox, "wrapper-sys", "MIT", ("LICENSE", BundledLicenseScannerTests.MitText), ("clib/perl/LICENSE", BundledLicenseScannerTests.PerlTermsFile));
+        var policy = Policy().Allow(OpenSourceLicense.Artistic10Perl);
+        var report = LicenseAuditor.Audit(TestMetadata.Graph(new[] { TestMetadata.Local("app", "0.1.0") }, new[] { wrapper }), policy);
+
+        //Act
+        var text = ThirdPartyNoticesGenerator.Generate("Crates", report);
+
+        //Assert
+        report.Passed.Should().BeTrue();
+        text.Should().Contain("clib/perl/LICENSE [T0002] (offers a choice: Artistic-1.0-Perl OR GPL-1.0-or-later; used under Artistic-1.0-Perl)");
+        text.Should().NotContain("Bundled files:");
+    }
+
+    [Fact]
     public void Generate_includes_allowed_bundled_third_party_text_and_omits_disallowed_text()
     {
         //Arrange

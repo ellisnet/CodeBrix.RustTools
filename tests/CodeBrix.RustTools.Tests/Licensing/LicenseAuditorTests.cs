@@ -296,6 +296,47 @@ public class LicenseAuditorTests
     }
 
     [Fact]
+    public void Evaluate_passes_a_bundled_choice_when_the_policy_allows_one_alternative()
+    {
+        //Arrange
+        using var sandbox = SampleSandbox.CreateEmpty();
+        sandbox.WriteFile("LICENSE-MIT", BundledLicenseScannerTests.MitText);
+        sandbox.WriteFile("clib/perl/LICENSE", BundledLicenseScannerTests.PerlTermsFile);
+        var policy = LicensePolicy.Permissive().Allow(OpenSourceLicense.Artistic10Perl);
+        policy.BundledLicenseHandling = BundledLicenseHandling.Enforce;
+
+        //Act
+        var finding = LicenseAuditor.Evaluate(InFolder("wrapper-sys", "MIT", sandbox.Directory), false, policy);
+
+        //Assert
+        finding.Status.Should().Be(CrateLicenseStatus.Approved);
+        finding.DisallowedBundledLicenses.Should().BeEmpty();
+        var bundled = finding.BundledLicenses.Single(b => b.File.RelativePath == "clib/perl/LICENSE");
+        bundled.ElectedExpression.ToString().Should().Be("Artistic-1.0-Perl");
+        bundled.UndeclaredLicenses.Should().BeEquivalentTo(new[] { OpenSourceLicense.Artistic10Perl, OpenSourceLicense.Gpl10OrLater });
+        bundled.ToString().Should().Be("clib/perl/LICENSE: a choice (Artistic-1.0-Perl OR GPL-1.0-or-later); used under Artistic-1.0-Perl");
+    }
+
+    [Fact]
+    public void Evaluate_rejects_a_bundled_choice_when_the_policy_allows_no_alternative()
+    {
+        //Arrange
+        using var sandbox = SampleSandbox.CreateEmpty();
+        sandbox.WriteFile("LICENSE-MIT", BundledLicenseScannerTests.MitText);
+        sandbox.WriteFile("clib/perl/LICENSE", BundledLicenseScannerTests.PerlTermsFile);
+        var policy = LicensePolicy.Permissive();
+        policy.BundledLicenseHandling = BundledLicenseHandling.Enforce;
+
+        //Act
+        var finding = LicenseAuditor.Evaluate(InFolder("wrapper-sys", "MIT", sandbox.Directory), false, policy);
+
+        //Assert
+        finding.Status.Should().Be(CrateLicenseStatus.Rejected);
+        finding.Reason.Should().Contain("clib/perl/LICENSE (Artistic-1.0-Perl, GPL-1.0-or-later)");
+        finding.BundledLicenses.Single(b => b.File.RelativePath == "clib/perl/LICENSE").ElectedExpression.Should().BeNull();
+    }
+
+    [Fact]
     public void Evaluate_reports_but_passes_a_bundled_license_in_report_mode()
     {
         //Arrange
