@@ -74,7 +74,7 @@
 
   <ItemGroup>
     <PackageReference Include="CodeBrix.LibGit2.MitLicenseForever" Version="1.0.323.362" />
-    <PackageReference Include="CodeBrix.Templating.BsdLicenseForever" Version="1.0.284.213" />
+    <PackageReference Include="CodeBrix.Templating.BsdLicenseForever" Version="1.0.340.493" />
     <PackageReference Include="CodeBrix.WebGpu.Native.MitLicenseForever" Version="1.0.300.210" />
   </ItemGroup>
 

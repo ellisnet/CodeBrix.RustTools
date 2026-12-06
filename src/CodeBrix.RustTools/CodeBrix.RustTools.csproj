@@ -68,7 +68,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="CodeBrix.TomlParse.BsdLicenseForever" Version="1.0.281.57" />
+    <PackageReference Include="CodeBrix.TomlParse.BsdLicenseForever" Version="1.0.324.232" />
   </ItemGroup>
 
   <ItemGroup>
